@@ -1793,3 +1793,264 @@ body.is-admin .role-pill-top {
   border-color: #93c5fd;
   color: var(--primary-hover);
 }
+
+
+/* ==========================================
+ * LoggerTrack MY v46 — Live GPS, Geofence & Offline Queue Styles
+ * ========================================== */
+.live-gps-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 20px;
+  background: linear-gradient(90deg, #064e3b 0%, #047857 100%);
+  color: #ecfdf5;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-bottom: 1px solid #059669;
+}
+.live-gps-bar.bar-paused {
+  background: linear-gradient(90deg, #334155 0%, #475569 100%);
+  border-bottom-color: #64748b;
+}
+.live-gps-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.live-gps-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gps-pulse-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75);
+  animation: gpsPulseAnim 1.8s infinite;
+  flex-shrink: 0;
+}
+.live-gps-bar.bar-paused .gps-pulse-dot {
+  background: #fbbf24;
+  animation: none;
+  box-shadow: none;
+}
+@keyframes gpsPulseAnim {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+.geofence-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  background: linear-gradient(90deg, #eff6ff 0%, #dbeafe 100%);
+  border-bottom: 1px solid #93c5fd;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+.geofence-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.chip-geofence {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.offline-queue-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 20px;
+  background: var(--amber-soft);
+  border-bottom: 1px solid var(--amber-border);
+  color: #92400e;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.offline-queue-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-gps-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.live-gps-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}
+.live-gps-box-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+.gps-self-telemetry {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.gps-history-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+.gps-policy-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dot-live-staff {
+  background: #7c3aed !important;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.25);
+}
+
+/* Leaflet live map container */
+.leaflet-live-map {
+  width: 100%;
+  height: 430px;
+  border-radius: var(--radius-sm);
+  z-index: 1;
+}
+.leaflet-dma-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+}
+.leaflet-staff-pin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 6px;
+  border-radius: 999px;
+  background: #7c3aed;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(124, 58, 237, 0.45);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.leaflet-staff-pin.staff-offline {
+  background: #64748b;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+}
+.leaflet-staff-pin .staff-pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6ee7b7;
+}
+.leaflet-staff-pin.staff-offline .staff-pin-dot {
+  background: #cbd5e1;
+}
+
+.live-staff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+.live-staff-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.live-staff-card:hover {
+  border-color: #7c3aed;
+  box-shadow: var(--shadow);
+}
+.live-staff-card.staff-card-online {
+  border-left: 4px solid #7c3aed;
+  background: #ffffff;
+}
+.live-staff-card.staff-card-offline {
+  border-left: 4px solid #94a3b8;
+  opacity: 0.85;
+}
+.live-staff-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.live-staff-name {
+  font-weight: 700;
+  color: var(--text);
+  font-size: 13.5px;
+}
+.live-staff-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nearest-tech-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #5b21b6;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .live-gps-grid {
+    grid-template-columns: 1fr;
+  }
+  .leaflet-live-map {
+    height: 350px;
+  }
+  .live-gps-bar, .geofence-banner, .offline-queue-banner {
+    padding: 9px 14px;
+  }
+}

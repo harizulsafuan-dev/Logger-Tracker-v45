@@ -3,9 +3,22 @@
 
   const STORAGE_KEY = 'loggertrack_my_state_v1';
   const SHEET_CFG_KEY = 'loggertrack_my_sheet_cfg_v1';
+  const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbzHEHd6negDWoJydYaUTxlzKE9GSeLbetBZTA7Q6UTX3KV488LJzdsu1u3_vxMXyA-H/exec';
+  const PENDING_QUEUE_KEY = 'loggertrack_my_pending_queue_v1';
+  const GPS_PROFILE_KEY = 'loggertrack_my_gps_profile_v1';
+  const GPS_HOLIDAYS_KEY = 'loggertrack_my_gps_holidays_v1';
   const ADMIN_SESSION_KEY = 'loggertrack_my_admin_session_v1';
   const ADMIN_PIN_KEY = 'loggertrack_my_admin_pin_v1';
   const DEFAULT_ADMIN_PIN = '1234';
+
+  const GPS_WORK_START_MIN = 8 * 60 + 30;  // 08:30 pagi MYT
+  const GPS_WORK_END_MIN = 17 * 60 + 30;   // 05:30 petang MYT
+  const GPS_GEOFENCE_RADIUS_M = 100;       // Auto-kesan tapak DMA dalam 100m
+  const GPS_CHECK_INTERVAL_MS = 60 * 1000; // Semak setiap 60 saat (jimat kuota 20 staf)
+  const GPS_MOVE_THRESHOLD_M = 30;         // Hantar jika bergerak > 30m
+  const GPS_HEARTBEAT_MS = 5 * 60 * 1000;  // Heartbeat setiap 5 minit jika statik di tapak
+  const GPS_ONLINE_STALE_MS = 10 * 60 * 1000; // Dianggap offline jika tiada ping > 10 minit
+  const GPS_ADMIN_POLL_MS = 25 * 1000;     // Auto-refresh peta Admin setiap 25s dalam waktu kerja
 
   const STATUS_META = {
     rosak: { label: 'Rosak / Gangguan', short: 'Rosak', badge: 'badge-rosak', dot: 'dot-red', color: '#dc2626', priority: 1 },
@@ -307,17 +320,43 @@
   // State
   let sheetConfig = loadSheetConfig();
   let sheetSyncState = sheetConfig.url ? 'connected' : 'disconnected';
+  let pendingSyncQueue = loadPendingQueue();
+  let pendingFlushInProgress = false;
   let state = loadState();
   let currentView = 'dashboard';
   let loggerStatusFilter = 'all';
   let loggerViewMode = 'cards';
   let faultFilter = 'active';
   let selectedPinId = null;
-  let mapViewMode = 'google';
+  let selectedStaffId = null;
+  let mapViewMode = 'live';
   let currentTabIndex = 0;
   let pendingPhotos = { faultPhotos: [], repairPhotos: [] };
   let confirmCallback = null;
   let isAdminMode = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+
+  // Live GPS State
+  let gpsProfile = loadGpsProfile();
+  let gpsHolidays = loadGpsHolidays();
+  let liveStaffList = [];
+  let gpsHistoryRoute = [];
+  let gpsZoneFilterVal = 'all';
+  let gpsWatchId = null;
+  let gpsActive = false;
+  let gpsWakeLock = null;
+  let gpsLastCoords = null;
+  let gpsLastSentCoords = null;
+  let gpsLastSentAt = 0;
+  let gpsCurrentBattery = null;
+  let gpsNearbyDma = null;
+  let gpsIntervalTimer = null;
+  let gpsAdminPollTimer = null;
+  let gpsScheduleTimer = null;
+  let gpsQueueRetryTimer = null;
+  let leafletMap = null;
+  let leafletLayerGroup = null;
+  let leafletHistoryLayer = null;
+  let leafletFittedOnce = false;
 
   const TAB_IDS = ['tab-retrieval', 'tab-fault'];
 
@@ -366,22 +405,165 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
+          const explicitDisconnected = parsed.disconnected === true;
+          const savedUrl = String(parsed.url || '').trim();
           return {
-            url: String(parsed.url || '').trim(),
+            url: explicitDisconnected ? '' : (savedUrl || DEFAULT_SHEET_URL),
             token: String(parsed.token || ''),
             autoSync: parsed.autoSync !== false,
             lastSync: parsed.lastSync || '',
             sheetName: parsed.sheetName || '',
+            disconnected: explicitDisconnected,
           };
         }
       }
     } catch (e) { /* ignore */ }
-    return { url: '', token: '', autoSync: true, lastSync: '', sheetName: '' };
+    return { url: DEFAULT_SHEET_URL, token: '', autoSync: true, lastSync: '', sheetName: '', disconnected: false };
   }
 
   function saveSheetConfig() {
     try {
       localStorage.setItem(SHEET_CFG_KEY, JSON.stringify(sheetConfig));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadPendingQueue() {
+    try {
+      const raw = localStorage.getItem(PENDING_QUEUE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function savePendingQueue() {
+    try {
+      localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(pendingSyncQueue));
+    } catch (e) { /* ignore */ }
+    renderOfflineQueueBanner();
+  }
+
+  function enqueueSyncAction(payload) {
+    if (!payload || !payload.action) return;
+    // Deduplicate same record/logger/liveGps to keep queue lean
+    if (payload.action === 'upsertRecord' && payload.record?.id) {
+      pendingSyncQueue = pendingSyncQueue.filter((q) => !(q.action === 'upsertRecord' && q.record?.id === payload.record.id));
+    } else if (payload.action === 'upsertLogger' && payload.logger?.id) {
+      pendingSyncQueue = pendingSyncQueue.filter((q) => !(q.action === 'upsertLogger' && q.logger?.id === payload.logger.id));
+    } else if (payload.action === 'updateLiveGps') {
+      // Keep at most 15 recent offline GPS pings to avoid unbounded growth
+      const gpsItems = pendingSyncQueue.filter((q) => q.action === 'updateLiveGps');
+      if (gpsItems.length >= 15) {
+        const oldestIdx = pendingSyncQueue.findIndex((q) => q.action === 'updateLiveGps');
+        if (oldestIdx >= 0) pendingSyncQueue.splice(oldestIdx, 1);
+      }
+    }
+    const item = { ...payload };
+    if (item.action === 'updateLiveGps' && item.gps) {
+      item.gps = { ...item.gps, fromOfflineQueue: true };
+    }
+    pendingSyncQueue.push(item);
+    savePendingQueue();
+  }
+
+  function renderOfflineQueueBanner() {
+    const banner = document.getElementById('offlineQueueBanner');
+    const txt = document.getElementById('offlineQueueText');
+    if (!banner || !txt) return;
+    const count = pendingSyncQueue.length;
+    banner.hidden = count === 0;
+    if (count > 0) {
+      const recCount = pendingSyncQueue.filter((q) => q.action !== 'updateLiveGps' && q.action !== 'stopLiveGps').length;
+      const gpsCount = count - recCount;
+      const parts = [];
+      if (recCount > 0) parts.push(`${recCount} rekod logger/pengambilan`);
+      if (gpsCount > 0) parts.push(`${gpsCount} titik GPS`);
+      txt.textContent = `Menunggu liputan internet (${parts.join(' · ')}) — akan dihantar automatik ke Google Sheets apabila online.`;
+    }
+  }
+
+  async function flushPendingQueue(silent = true) {
+    if (pendingFlushInProgress || !sheetConfig.url || pendingSyncQueue.length === 0) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    pendingFlushInProgress = true;
+    try {
+      const snapshot = [...pendingSyncQueue];
+      const okBatch = await sheetPost({ action: 'batchSync', items: snapshot }, true, true);
+      if (okBatch) {
+        pendingSyncQueue = pendingSyncQueue.slice(snapshot.length);
+        savePendingQueue();
+        if (!silent || snapshot.some((x) => x.action === 'upsertRecord' || x.action === 'upsertLogger')) {
+          showToast(`✓ ${snapshot.length} data luar talian berjaya dihantar automatik ke Google Sheets!`, 'success');
+        }
+      } else {
+        // Fallback sequential (jika Apps Script versi lama belum menyokong batchSync)
+        let sentCount = 0;
+        for (let i = 0; i < snapshot.length; i++) {
+          const okOne = await sheetPost(snapshot[i], true, true);
+          if (!okOne) break;
+          sentCount++;
+        }
+        if (sentCount > 0) {
+          pendingSyncQueue = pendingSyncQueue.slice(sentCount);
+          savePendingQueue();
+          showToast(`✓ ${sentCount} data luar talian berjaya dihantar ke Google Sheets!`, 'success');
+        }
+      }
+    } finally {
+      pendingFlushInProgress = false;
+    }
+  }
+
+  function loadGpsProfile() {
+    try {
+      const raw = localStorage.getItem(GPS_PROFILE_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === 'object') {
+          return {
+            staffId: p.staffId || (`STF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`),
+            name: String(p.name || ''),
+            zone: String(p.zone || 'WTGH1'),
+            targetDma: String(p.targetDma || ''),
+            workStatus: String(p.workStatus || 'Dalam Perjalanan'),
+            autoStart: Boolean(p.autoStart),
+          };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    const fresh = {
+      staffId: `STF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      name: '',
+      zone: 'WTGH1',
+      targetDma: '',
+      workStatus: 'Dalam Perjalanan',
+      autoStart: false,
+    };
+    try { localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(fresh)); } catch (e) { /* ignore */ }
+    return fresh;
+  }
+
+  function saveGpsProfile() {
+    try {
+      localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(gpsProfile));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadGpsHolidays() {
+    try {
+      const raw = localStorage.getItem(GPS_HOLIDAYS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveGpsHolidaysLocal(list) {
+    gpsHolidays = Array.from(new Set((list || []).map((s) => String(s || '').trim()).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s)))).sort();
+    try {
+      localStorage.setItem(GPS_HOLIDAYS_KEY, JSON.stringify(gpsHolidays));
     } catch (e) { /* ignore */ }
   }
 
@@ -404,9 +586,9 @@
 
     const map = {
       disconnected: { dot: 'dot-amber', badgeCls: 'badge-diambil', label: 'Belum Disambung', sideText: 'Data disimpan secara tempatan' },
-      connected: { dot: 'dot-ok', badgeCls: 'badge-normal', label: 'Disambung', sideText: 'Google Sheets: Disambung' },
+      connected: { dot: 'dot-ok', badgeCls: 'badge-normal', label: 'Disambung (Auto)', sideText: 'Google Sheets: Auto-Segerak' },
       syncing: { dot: 'dot-blue', badgeCls: 'badge-pembaikan', label: 'Menyegerak...', sideText: 'Menyegerak Google Sheets...' },
-      error: { dot: 'dot-red', badgeCls: 'badge-rosak', label: 'Ralat Segerak', sideText: 'Google Sheets: Ralat sambungan' },
+      error: { dot: 'dot-red', badgeCls: 'badge-rosak', label: 'Ralat / Luar Talian', sideText: 'Google Sheets: Menunggu talian' },
     };
     const m = map[status] || map.disconnected;
     if (sidebarEl) sidebarEl.innerHTML = `<span class="dot ${m.dot}"></span><span>${escapeHtml(m.sideText)}</span>`;
@@ -428,13 +610,13 @@
     if (!sheetConfig.url) {
       setSheetSyncUi('disconnected', 'Status: Data hanya disimpan secara tempatan pada peranti ini.');
     } else if (sheetSyncState === 'error') {
-      setSheetSyncUi('error', 'Status: Ralat semasa menyambung ke Google Sheets. Semak URL/kebenaran Web App.');
+      setSheetSyncUi('error', 'Status: Ralat semasa menyambung ke Google Sheets. Rekod baharu akan dihantar automatik sebaik talian pulih.');
     } else if (sheetSyncState === 'syncing') {
       setSheetSyncUi('syncing', 'Sedang menyegerak dengan Google Sheets...');
     } else {
       const sheetInfo = sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : '';
       const lastTxt = sheetConfig.lastSync ? formatDateTime(sheetConfig.lastSync) : '—';
-      setSheetSyncUi('connected', `Disambung${sheetInfo} · Segerak terakhir: ${lastTxt}`);
+      setSheetSyncUi('connected', `Disambung${sheetInfo} · Auto-hantar aktif · Segerak terakhir: ${lastTxt}`);
     }
   }
 
@@ -455,13 +637,22 @@
       sheetConfig.lastSync = new Date().toISOString();
       saveSheetConfig();
 
+      if (Array.isArray(data.liveStaff)) {
+        liveStaffList = data.liveStaff;
+      }
+      if (data.workSchedule && Array.isArray(data.workSchedule.holidays)) {
+        saveGpsHolidaysLocal(data.workSchedule.holidays);
+      }
+
       if (Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)) {
         normalizeLoggersDates(data.loggers);
         state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers };
         saveState();
         renderAll();
+      } else {
+        renderLiveGpsPanel();
       }
-      setSheetSyncUi('connected', `Disambung${sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : ''} · Segerak terakhir: ${formatDateTime(sheetConfig.lastSync)}`);
+      setSheetSyncUi('connected', `Disambung${sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : ''} · Auto-hantar aktif · Segerak terakhir: ${formatDateTime(sheetConfig.lastSync)}`);
       if (!silent) showToast(`Berjaya tarik ${data.loggers.length} rekod data logger dari Google Sheets!`, 'success');
       return true;
     } catch (err) {
@@ -471,9 +662,10 @@
     }
   }
 
-  async function sheetPost(payload, silent = true) {
+  async function sheetPost(payload, silent = true, suppressErrorToast = false) {
     if (!sheetConfig.url) return false;
-    setSheetSyncUi('syncing', 'Menghantar perubahan ke Google Sheets...');
+    const isGpsSilent = payload?.action === 'updateLiveGps' || payload?.action === 'stopLiveGps';
+    if (!isGpsSilent) setSheetSyncUi('syncing', 'Menghantar perubahan ke Google Sheets...');
     try {
       const body = { ...payload, token: sheetConfig.token || '' };
       const res = await fetch(sheetConfig.url, {
@@ -482,23 +674,685 @@
         body: JSON.stringify(body),
       });
       const data = await res.json();
+      if (data && data.outsideWorkHours) {
+        return { ok: false, outsideWorkHours: true, error: data.error };
+      }
       if (!data || !data.ok) throw new Error(data?.error || 'Gagal mengemaskini Google Sheets.');
       sheetConfig.lastSync = new Date().toISOString();
       saveSheetConfig();
-      setSheetSyncUi('connected', `Disambung${sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : ''} · Segerak terakhir: ${formatDateTime(sheetConfig.lastSync)}`);
+      if (!isGpsSilent) {
+        setSheetSyncUi('connected', `Disambung${sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : ''} · Auto-hantar aktif · Segerak terakhir: ${formatDateTime(sheetConfig.lastSync)}`);
+      }
       return true;
     } catch (err) {
-      setSheetSyncUi('error', `Ralat hantar ke Sheet: ${err.message} (data kekal selamat di peranti)`);
-      if (!silent) showToast(`Gagal hantar ke Google Sheets: ${err.message}`, 'error');
-      else showToast('Data disimpan di peranti, tetapi gagal segerak ke Google Sheets.', 'error');
+      if (!isGpsSilent) {
+        setSheetSyncUi('error', `Luar talian / ralat hantar: ${err.message} (akan dihantar automatik apabila online)`);
+      }
+      if (!silent && !suppressErrorToast) {
+        showToast(`Gagal hantar ke Google Sheets: ${err.message}`, 'error');
+      }
       return false;
     }
   }
 
-  function autoPushSheet(payload) {
-    if (sheetConfig.url && sheetConfig.autoSync !== false) {
-      sheetPost(payload, true);
+  async function autoPushSheet(payload, options = {}) {
+    if (!sheetConfig.url || sheetConfig.autoSync === false) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      enqueueSyncAction(payload);
+      if (options.confirmToast) {
+        showToast('Tiada internet — rekod disimpan & akan dihantar automatik ke Google Sheets apabila online.', 'info');
+      }
+      return false;
     }
+    const res = await sheetPost(payload, true, true);
+    if (res === true) {
+      if (options.confirmToast) {
+        showToast('✓ Rekod berjaya dihantar secara automatik ke Google Sheets!', 'success');
+      }
+      if (pendingSyncQueue.length > 0) flushPendingQueue(true);
+      return true;
+    }
+    if (res && res.outsideWorkHours) {
+      return res;
+    }
+    // Gagal kerana talian — masukkan ke baris gilir automatik tanpa perlu staf tekan manual
+    enqueueSyncAction(payload);
+    if (options.confirmToast) {
+      showToast('Rekod disimpan di telefon & masuk baris gilir auto-hantar ke Google Sheets.', 'info');
+    }
+    return false;
+  }
+
+  /* ==========================================
+   * LIVE GPS ENGINE (MYT 08:30–17:30, MON–FRI, 5-WORKDAY RETENTION)
+   * ========================================== */
+
+  function getMalaysiaNowParts(dateObj = new Date()) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        weekday: 'short',
+        hour12: false,
+      });
+      const parts = {};
+      fmt.formatToParts(dateObj).forEach((p) => { parts[p.type] = p.value; });
+      const dayMap = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+      const hour = parseInt(parts.hour, 10) % 24;
+      const minute = parseInt(parts.minute, 10);
+      return {
+        dateStr: `${parts.year}-${parts.month}-${parts.day}`,
+        timeStr: `${String(hour).padStart(2, '0')}:${parts.minute}`,
+        isoDow: dayMap[parts.weekday] || 1,
+        minutesOfDay: hour * 60 + minute,
+      };
+    } catch (e) {
+      // Fallback UTC+8
+      const my = new Date(dateObj.getTime() + (dateObj.getTimezoneOffset() + 480) * 60000);
+      const pad = (n) => String(n).padStart(2, '0');
+      const d = my.getDay();
+      return {
+        dateStr: `${my.getFullYear()}-${pad(my.getMonth() + 1)}-${pad(my.getDate())}`,
+        timeStr: `${pad(my.getHours())}:${pad(my.getMinutes())}`,
+        isoDow: d === 0 ? 7 : d,
+        minutesOfDay: my.getHours() * 60 + my.getMinutes(),
+      };
+    }
+  }
+
+  function getMyWorkSchedule(dateObj = new Date()) {
+    const info = getMalaysiaNowParts(dateObj);
+    const isWorkday = info.isoDow >= 1 && info.isoDow <= 5;
+    const isHoliday = gpsHolidays.includes(info.dateStr);
+    const isWorkHour = info.minutesOfDay >= GPS_WORK_START_MIN && info.minutesOfDay <= GPS_WORK_END_MIN;
+    const active = isWorkday && !isHoliday && isWorkHour;
+
+    let reason = 'Waktu kerja aktif (Isnin–Jumaat, 08:30–17:30 MYT)';
+    if (isHoliday) {
+      reason = `Cuti Umum (${info.dateStr}) — Live GPS tidak aktif hari ini.`;
+    } else if (!isWorkday) {
+      reason = 'Hujung Minggu — Live GPS hanya aktif pada hari bekerja (Isnin–Jumaat, 08:30–17:30).';
+    } else if (!isWorkHour) {
+      reason = info.minutesOfDay < GPS_WORK_START_MIN
+        ? `Belum waktu kerja (${info.timeStr} MYT) — Live GPS mula aktif jam 08:30 pagi.`
+        : `Tamat waktu kerja (${info.timeStr} MYT) — Live GPS dihentikan selepas 05:30 petang.`;
+    }
+    return { ...info, isWorkday, isHoliday, isWorkHour, active, reason };
+  }
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const a1 = parseFloat(lat1);
+    const o1 = parseFloat(lng1);
+    const a2 = parseFloat(lat2);
+    const o2 = parseFloat(lng2);
+    if ([a1, o1, a2, o2].some((v) => Number.isNaN(v))) return null;
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(a2 - a1);
+    const dLng = toRad(o2 - o1);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a1)) * Math.cos(toRad(a2)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+  }
+
+  function formatDistanceM(meters) {
+    if (meters === null || meters === undefined || Number.isNaN(meters)) return '—';
+    if (meters < 1000) return `${Math.round(meters)} m`;
+    return `${(meters / 1000).toFixed(1)} km`;
+  }
+
+  function formatRelativeAge(isoStr) {
+    if (!isoStr) return '—';
+    const ts = new Date(isoStr).getTime();
+    if (Number.isNaN(ts)) return isoStr;
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return `${diffSec} saat lalu`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} minit lalu`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr} jam lalu`;
+    return formatDateTime(isoStr);
+  }
+
+  function isStaffOnline(staff) {
+    if (!staff || staff.gpsStatus !== 'online' || !staff.updatedAt) return false;
+    const ts = new Date(staff.updatedAt).getTime();
+    if (Number.isNaN(ts)) return false;
+    return (Date.now() - ts) <= GPS_ONLINE_STALE_MS;
+  }
+
+  function findNearestDma(lat, lng) {
+    let best = null;
+    state.loggers.forEach((l) => {
+      const d = haversineMeters(lat, lng, l.location?.lat, l.location?.lng);
+      if (d !== null && (!best || d < best.distanceM)) {
+        best = { logger: l, distanceM: d };
+      }
+    });
+    return best;
+  }
+
+  function findNearestOnlineStaff(lat, lng) {
+    if (!isAdminMode) return null;
+    let best = null;
+    getVisibleLiveStaff().forEach((s) => {
+      if (!isStaffOnline(s)) return;
+      const d = haversineMeters(lat, lng, s.lat, s.lng);
+      if (d !== null && (!best || d < best.distanceM)) {
+        best = { staff: s, distanceM: d };
+      }
+    });
+    return best;
+  }
+
+  function getVisibleLiveStaff() {
+    const merged = new Map();
+    if (isAdminMode) {
+      liveStaffList.forEach((s) => {
+        if (!s || !s.staffId) return;
+        if (gpsZoneFilterVal !== 'all' && s.zone && s.zone !== gpsZoneFilterVal) return;
+        merged.set(s.staffId, s);
+      });
+    }
+    // Sentiasa benarkan pengguna melihat kedudukan telefon sendiri apabila aktif
+    if (gpsLastCoords && gpsProfile.name) {
+      const selfRecord = {
+        staffId: gpsProfile.staffId,
+        name: gpsProfile.name,
+        zone: gpsProfile.zone,
+        targetDma: gpsProfile.targetDma,
+        workStatus: gpsProfile.workStatus,
+        lat: gpsLastCoords.lat,
+        lng: gpsLastCoords.lng,
+        accuracy: gpsLastCoords.accuracy,
+        speed: gpsLastCoords.speed,
+        battery: gpsCurrentBattery,
+        nearbyDma: gpsNearbyDma?.logger?.id || '',
+        nearbyDistM: gpsNearbyDma ? Math.round(gpsNearbyDma.distanceM) : null,
+        gpsStatus: gpsActive ? 'online' : 'offline',
+        updatedAt: new Date(gpsLastCoords.ts).toISOString(),
+        isSelf: true,
+      };
+      if (!isAdminMode || gpsZoneFilterVal === 'all' || !selfRecord.zone || selfRecord.zone === gpsZoneFilterVal) {
+        merged.set(selfRecord.staffId, selfRecord);
+      }
+    } else if (!isAdminMode) {
+      const ownFromServer = liveStaffList.find((s) => s.staffId === gpsProfile.staffId);
+      if (ownFromServer) merged.set(ownFromServer.staffId, { ...ownFromServer, isSelf: true });
+    }
+    return [...merged.values()].sort((a, b) => {
+      const ao = isStaffOnline(a) ? 0 : 1;
+      const bo = isStaffOnline(b) ? 0 : 1;
+      if (ao !== bo) return ao - bo;
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
+  }
+
+  function updateGeofenceBanner(lat, lng) {
+    const banner = document.getElementById('geofenceArrivalBanner');
+    const txt = document.getElementById('geofenceArrivalText');
+    if (!banner || !txt) return;
+    const nearest = findNearestDma(lat, lng);
+    if (nearest && nearest.distanceM <= GPS_GEOFENCE_RADIUS_M) {
+      gpsNearbyDma = nearest;
+      const l = nearest.logger;
+      const stLabel = STATUS_META[loggerDisplayStatus(l)]?.short || l.status;
+      txt.innerHTML = `Anda berada di tapak <strong>${escapeHtml(l.id)}</strong> (${Math.round(nearest.distanceM)}m) — ${escapeHtml(l.category)} · <em>${escapeHtml(stLabel)}</em>`;
+      banner.hidden = false;
+    } else {
+      gpsNearbyDma = nearest && nearest.distanceM <= 50000 ? nearest : null;
+      banner.hidden = true;
+    }
+  }
+
+  function initBatteryMonitor() {
+    if (navigator.getBattery) {
+      navigator.getBattery().then((batt) => {
+        const update = () => { gpsCurrentBattery = Math.round((batt.level || 0) * 100); };
+        update();
+        batt.addEventListener('levelchange', update);
+      }).catch(() => {});
+    }
+  }
+
+  async function requestGpsWakeLock() {
+    try {
+      if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+        gpsWakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) { /* optional */ }
+  }
+
+  function releaseGpsWakeLock() {
+    try {
+      if (gpsWakeLock) {
+        gpsWakeLock.release();
+        gpsWakeLock = null;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function updateLiveGpsGlobalBar() {
+    const bar = document.getElementById('liveGpsGlobalBar');
+    const txt = document.getElementById('liveGpsGlobalText');
+    const stopBtn = document.getElementById('btnStopLiveFromBar');
+    if (!bar || !txt) return;
+    const sched = getMyWorkSchedule();
+
+    if (gpsActive) {
+      bar.hidden = false;
+      bar.classList.remove('bar-paused');
+      if (stopBtn) stopBtn.hidden = false;
+      const accTxt = gpsLastCoords?.accuracy ? ` · ±${Math.round(gpsLastCoords.accuracy)}m` : '';
+      const battTxt = gpsCurrentBattery !== null ? ` · 🔋${gpsCurrentBattery}%` : '';
+      const sentTxt = gpsLastSentAt ? ` · Dihantar ${formatRelativeAge(new Date(gpsLastSentAt).toISOString())}` : ' · Mendapatkan isyarat...';
+      txt.textContent = `GPS Kerja Aktif (08:30–17:30) · ${gpsProfile.name || 'Staf'}${accTxt}${battTxt}${sentTxt}`;
+    } else if (gpsProfile.autoStart && gpsProfile.name && !sched.active) {
+      bar.hidden = false;
+      bar.classList.add('bar-paused');
+      if (stopBtn) stopBtn.hidden = true;
+      txt.textContent = `GPS Dijeda (Luar Waktu Kerja) · ${sched.reason}`;
+    } else {
+      bar.hidden = true;
+    }
+  }
+
+  function populateGpsDropdowns() {
+    const targetSel = document.getElementById('gpsTargetDma');
+    if (targetSel) {
+      const prev = gpsProfile.targetDma || targetSel.value;
+      const sorted = [...state.loggers].sort((a, b) => (STATUS_META[a.status]?.priority || 9) - (STATUS_META[b.status]?.priority || 9));
+      targetSel.innerHTML = '<option value="">— Tiada sasaran khusus —</option>' + sorted.map((l) => {
+        const st = STATUS_META[loggerDisplayStatus(l)]?.short || l.status;
+        return `<option value="${escapeHtml(l.id)}">${escapeHtml(l.id)} · ${escapeHtml(l.location.name)} (${escapeHtml(st)})</option>`;
+      }).join('');
+      targetSel.value = prev;
+    }
+
+    const histStaffSel = document.getElementById('gpsHistoryStaffSelect');
+    if (histStaffSel) {
+      const prev = histStaffSel.value;
+      const allStaff = getVisibleLiveStaff();
+      histStaffSel.innerHTML = '<option value="">— Pilih staf —</option>' + allStaff.map((s) =>
+        `<option value="${escapeHtml(s.staffId)}">${escapeHtml(s.name)}${s.zone ? ` (${escapeHtml(s.zone)})` : ''}</option>`
+      ).join('');
+      if (prev && allStaff.some((s) => s.staffId === prev)) histStaffSel.value = prev;
+    }
+
+    const dateEl = document.getElementById('gpsHistoryDateSelect');
+    if (dateEl && !dateEl.value) {
+      dateEl.value = getMalaysiaNowParts().dateStr;
+    }
+  }
+
+  function renderLiveGpsPanel() {
+    const sched = getMyWorkSchedule();
+    const schedBadge = document.getElementById('gpsScheduleBadge');
+    if (schedBadge) {
+      if (sched.active) {
+        schedBadge.className = 'badge badge-normal';
+        schedBadge.innerHTML = `<span class="dot dot-ok"></span>Waktu Kerja Aktif (${escapeHtml(sched.timeStr)} MYT)`;
+      } else {
+        schedBadge.className = 'badge badge-diambil';
+        schedBadge.innerHTML = `<span class="dot dot-amber"></span>Luar Waktu Kerja (${escapeHtml(sched.timeStr)} MYT)`;
+      }
+    }
+
+    const nameEl = document.getElementById('gpsStaffName');
+    const zoneEl = document.getElementById('gpsStaffZone');
+    const statusEl = document.getElementById('gpsWorkStatus');
+    const autoEl = document.getElementById('gpsAutoStartCheck');
+    const holEl = document.getElementById('gpsHolidaysInput');
+    if (nameEl && nameEl !== document.activeElement) nameEl.value = gpsProfile.name || '';
+    if (zoneEl) zoneEl.value = gpsProfile.zone || 'WTGH1';
+    if (statusEl) statusEl.value = gpsProfile.workStatus || 'Dalam Perjalanan';
+    if (autoEl) autoEl.checked = Boolean(gpsProfile.autoStart);
+    if (holEl && holEl !== document.activeElement) holEl.value = gpsHolidays.join(', ');
+
+    populateGpsDropdowns();
+
+    const startBtn = document.getElementById('btnStartLiveGps');
+    const stopBtn = document.getElementById('btnStopLiveGps');
+    const forceBtn = document.getElementById('btnForceGpsPing');
+    if (startBtn) {
+      startBtn.hidden = gpsActive;
+      startBtn.disabled = !sched.active;
+      startBtn.title = sched.active ? 'Mula berkongsi lokasi live' : sched.reason;
+    }
+    if (stopBtn) stopBtn.hidden = !gpsActive;
+    if (forceBtn) forceBtn.hidden = !gpsActive;
+
+    const adminBox = document.getElementById('gpsAdminMonitorBox');
+    const techBox = document.getElementById('gpsTechPrivacyBox');
+    const countBadge = document.getElementById('gpsLiveOnlineCount');
+    const listCard = document.getElementById('liveStaffListCard');
+    if (adminBox) adminBox.hidden = !isAdminMode;
+    if (techBox) techBox.hidden = isAdminMode;
+    if (listCard) listCard.hidden = !isAdminMode;
+
+    const visibleStaff = getVisibleLiveStaff();
+    const onlineCount = visibleStaff.filter(isStaffOnline).length;
+    if (countBadge) {
+      countBadge.hidden = !isAdminMode;
+      countBadge.textContent = `${onlineCount} / ${Math.max(visibleStaff.length, 20)} Staf Aktif`;
+    }
+
+    const teleEl = document.getElementById('gpsSelfTelemetry');
+    if (teleEl) {
+      if (!sched.active) {
+        teleEl.innerHTML = `<strong>🔒 ${escapeHtml(sched.reason)}</strong><br/>Penjejakan automatik dikunci di luar Isnin–Jumaat, 8:30 pagi – 5:30 petang.`;
+      } else if (gpsActive && gpsLastCoords) {
+        const nearTxt = gpsNearbyDma
+          ? ` · Terdekat: <strong>${escapeHtml(gpsNearbyDma.logger.id)}</strong> (${formatDistanceM(gpsNearbyDma.distanceM)})`
+          : '';
+        const battTxt = gpsCurrentBattery !== null ? ` · Bateri: ${gpsCurrentBattery}%` : '';
+        const sentTxt = gpsLastSentAt ? formatRelativeAge(new Date(gpsLastSentAt).toISOString()) : 'Menghantar...';
+        teleEl.innerHTML = `<strong>🟢 Live GPS Aktif</strong> · <code>${gpsLastCoords.lat.toFixed(5)}, ${gpsLastCoords.lng.toFixed(5)}</code> (±${Math.round(gpsLastCoords.accuracy || 0)}m)${battTxt}${nearTxt}<br/>Segerak terakhir ke Sheet: <strong>${escapeHtml(sentTxt)}</strong> (auto-hantar setiap 60s jika bergerak &gt;30m atau 5 minit jika statik).`;
+      } else if (gpsActive) {
+        teleEl.innerHTML = '<strong>🟢 Live GPS Aktif</strong> — Sedang mendapatkan isyarat satelit GPS telefon...';
+      } else {
+        teleEl.innerHTML = 'Status GPS: Tidak aktif. Masukkan nama anda dan tekan <strong>Mula Kongsi GPS</strong> dalam waktu bekerja.';
+      }
+    }
+
+    updateLiveGpsGlobalBar();
+    renderLiveStaffCards();
+  }
+
+  function renderLiveStaffCards() {
+    const grid = document.getElementById('liveStaffListGrid');
+    const countEl = document.getElementById('liveStaffListCount');
+    if (!grid || !isAdminMode) return;
+    const list = getVisibleLiveStaff();
+    if (countEl) countEl.textContent = `${list.filter(isStaffOnline).length} aktif / ${list.length} direkod`;
+
+    if (list.length === 0) {
+      grid.innerHTML = '<div class="empty-state"><strong>Belum ada staf menghantar Live GPS</strong><span>Lokasi staf akan muncul di sini apabila mereka mengaktifkan Live GPS dalam waktu bekerja (8:30–17:30).</span></div>';
+      return;
+    }
+
+    grid.innerHTML = list.map((s) => {
+      const online = isStaffOnline(s);
+      const targetObj = s.targetDma ? state.loggers.find((l) => l.id === s.targetDma) : null;
+      const distTarget = targetObj ? haversineMeters(s.lat, s.lng, targetObj.location.lat, targetObj.location.lng) : null;
+      return `
+        <div class="live-staff-card ${online ? 'staff-card-online' : 'staff-card-offline'}" data-select-staff-pin="${escapeHtml(s.staffId)}">
+          <div class="live-staff-top">
+            <span class="live-staff-name">${escapeHtml(s.name)}</span>
+            <span class="badge ${online ? 'badge-normal' : 'badge-diambil'}"><span class="dot ${online ? 'dot-ok' : 'dot-amber'}"></span>${online ? 'Online' : 'Offline'}</span>
+          </div>
+          <div class="live-staff-meta">
+            <span>📌 ${escapeHtml(s.workStatus || 'Aktif')}${s.zone ? ` · <strong>${escapeHtml(s.zone)}</strong>` : ''}</span>
+            ${s.targetDma ? `<span>🎯 Sasaran: <code>${escapeHtml(s.targetDma)}</code>${distTarget !== null ? ` (${formatDistanceM(distTarget)})` : ''}</span>` : ''}
+            ${s.nearbyDma ? `<span>📍 Berhampiran: <strong>${escapeHtml(s.nearbyDma)}</strong>${s.nearbyDistM !== null ? ` (${s.nearbyDistM}m)` : ''}</span>` : ''}
+            <span>🕒 ${escapeHtml(formatRelativeAge(s.updatedAt))}${s.accuracy ? ` · ±${Math.round(s.accuracy)}m` : ''}${s.battery !== null && s.battery !== undefined ? ` · 🔋${s.battery}%` : ''}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function sendLiveGpsPing(force = false) {
+    if (!gpsActive || !gpsLastCoords) return;
+    const sched = getMyWorkSchedule();
+    if (!sched.active) {
+      stopLiveGps('tamat_waktu_kerja', false);
+      showToast('Waktu kerja tamat (5:30 petang) — Live GPS dihentikan secara automatik.', 'info');
+      return;
+    }
+
+    const now = Date.now();
+    const movedM = gpsLastSentCoords
+      ? haversineMeters(gpsLastCoords.lat, gpsLastCoords.lng, gpsLastSentCoords.lat, gpsLastSentCoords.lng)
+      : Infinity;
+    const elapsedMs = now - gpsLastSentAt;
+
+    // Penapis Pintar 20 Staf: hantar jika dipaksa, pertama kali, bergerak > 30m, atau heartbeat 5 minit
+    if (!force && gpsLastSentAt > 0 && (movedM === null || movedM < GPS_MOVE_THRESHOLD_M) && elapsedMs < GPS_HEARTBEAT_MS) {
+      renderLiveGpsPanel();
+      return;
+    }
+
+    const nearest = findNearestDma(gpsLastCoords.lat, gpsLastCoords.lng);
+    const nearbyDmaId = (nearest && nearest.distanceM <= GPS_GEOFENCE_RADIUS_M) ? nearest.logger.id : '';
+    const nearbyDist = nearest ? Math.round(nearest.distanceM) : null;
+
+    const gpsPayload = {
+      staffId: gpsProfile.staffId,
+      name: gpsProfile.name || 'Staf Lapangan',
+      zone: gpsProfile.zone || 'WTGH1',
+      targetDma: gpsProfile.targetDma || '',
+      workStatus: nearbyDmaId && gpsProfile.workStatus === 'Dalam Perjalanan' ? 'Di Tapak' : (gpsProfile.workStatus || 'Dalam Perjalanan'),
+      lat: Number(gpsLastCoords.lat.toFixed(6)),
+      lng: Number(gpsLastCoords.lng.toFixed(6)),
+      accuracy: gpsLastCoords.accuracy ? Math.round(gpsLastCoords.accuracy) : null,
+      speed: gpsLastCoords.speed !== null && gpsLastCoords.speed !== undefined ? Number((gpsLastCoords.speed * 3.6).toFixed(1)) : null,
+      battery: gpsCurrentBattery,
+      nearbyDma: nearbyDmaId,
+      nearbyDistM: nearbyDist,
+      timestamp: new Date(now).toISOString(),
+      logHistory: force || movedM === Infinity || movedM >= GPS_MOVE_THRESHOLD_M,
+    };
+
+    const res = await autoPushSheet({ action: 'updateLiveGps', gps: gpsPayload });
+    if (res && res.outsideWorkHours) {
+      stopLiveGps('tamat_waktu_kerja', true);
+      showToast(res.error || 'Di luar waktu bekerja — Live GPS dihentikan.', 'info');
+      return;
+    }
+    gpsLastSentCoords = { lat: gpsLastCoords.lat, lng: gpsLastCoords.lng };
+    gpsLastSentAt = now;
+    renderLiveGpsPanel();
+    if (currentView === 'locations' && mapViewMode === 'live') renderLocations();
+  }
+
+  function startLiveGps(fromAutoStart = false) {
+    const sched = getMyWorkSchedule();
+    if (!sched.active) {
+      if (!fromAutoStart) showToast(sched.reason, 'error');
+      renderLiveGpsPanel();
+      return;
+    }
+
+    const nameInput = document.getElementById('gpsStaffName')?.value.trim();
+    if (nameInput) gpsProfile.name = nameInput;
+    if (!gpsProfile.name) {
+      if (!fromAutoStart) {
+        showToast('Sila masukkan Nama Staf / Juruteknik terlebih dahulu.', 'error');
+        document.getElementById('gpsStaffName')?.focus();
+      }
+      return;
+    }
+    saveGpsProfile();
+
+    if (!navigator.geolocation) {
+      if (!fromAutoStart) showToast('Peranti atau browser ini tidak menyokong GPS.', 'error');
+      return;
+    }
+    if (gpsActive) return;
+
+    gpsActive = true;
+    gpsLastSentAt = 0;
+    requestGpsWakeLock();
+
+    gpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        gpsLastCoords = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          speed: pos.coords.speed,
+          ts: Date.now(),
+        };
+        updateGeofenceBanner(gpsLastCoords.lat, gpsLastCoords.lng);
+        if (gpsLastSentAt === 0) {
+          sendLiveGpsPing(true);
+        } else {
+          renderLiveGpsPanel();
+          if (currentView === 'locations' && mapViewMode === 'live') renderLocations();
+        }
+      },
+      (err) => {
+        if (err.code === 1) {
+          stopLiveGps('tiada_kebenaran', true);
+          if (!fromAutoStart) showToast('Kebenaran lokasi ditolak oleh browser. Sila benarkan akses lokasi untuk guna Live GPS.', 'error');
+        } else if (!fromAutoStart) {
+          showToast('Isyarat GPS lemah — cuba bergerak ke kawasan terbuka.', 'info');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 }
+    );
+
+    if (gpsIntervalTimer) clearInterval(gpsIntervalTimer);
+    gpsIntervalTimer = setInterval(() => {
+      sendLiveGpsPing(false);
+    }, GPS_CHECK_INTERVAL_MS);
+
+    renderLiveGpsPanel();
+    if (!fromAutoStart) {
+      showToast('Live GPS diaktifkan (waktu kerja 8:30 pagi – 5:30 petang).', 'success');
+    }
+  }
+
+  function stopLiveGps(reason = 'offline', silent = false) {
+    if (gpsWatchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(gpsWatchId);
+      gpsWatchId = null;
+    }
+    if (gpsIntervalTimer) {
+      clearInterval(gpsIntervalTimer);
+      gpsIntervalTimer = null;
+    }
+    const wasActive = gpsActive;
+    gpsActive = false;
+    releaseGpsWakeLock();
+    if (wasActive && sheetConfig.url && gpsProfile.staffId) {
+      autoPushSheet({ action: 'stopLiveGps', staffId: gpsProfile.staffId, reason });
+    }
+    renderLiveGpsPanel();
+    if (currentView === 'locations') renderLocations();
+    if (!silent && wasActive) showToast('Perkongsian Live GPS dihentikan.', 'info');
+  }
+
+  async function fetchLiveGps(silent = true) {
+    if (!sheetConfig.url) return;
+    try {
+      const sep = sheetConfig.url.includes('?') ? '&' : '?';
+      const tok = sheetConfig.token ? `&token=${encodeURIComponent(sheetConfig.token)}` : '';
+      const res = await fetch(`${sheetConfig.url}${sep}action=getLiveGps${tok}`, { method: 'GET' });
+      const data = await res.json();
+      if (data && data.ok) {
+        if (Array.isArray(data.liveStaff)) liveStaffList = data.liveStaff;
+        if (data.workSchedule && Array.isArray(data.workSchedule.holidays)) {
+          saveGpsHolidaysLocal(data.workSchedule.holidays);
+        }
+        renderLiveGpsPanel();
+        if (currentView === 'locations') renderLocations();
+        if (currentView === 'dashboard' && isAdminMode) renderDashboard();
+        if (!silent) showToast(`Live GPS dikemaskini (${liveStaffList.filter(isStaffOnline).length} staf aktif).`, 'success');
+      }
+    } catch (err) {
+      if (!silent) showToast(`Gagal muat Live GPS: ${err.message}`, 'error');
+    }
+  }
+
+  async function fetchGpsHistory() {
+    if (!isAdminMode) return;
+    const staffId = document.getElementById('gpsHistoryStaffSelect')?.value;
+    const dateVal = document.getElementById('gpsHistoryDateSelect')?.value;
+    if (!staffId) {
+      showToast('Sila pilih staf untuk paparkan sejarah laluan.', 'error');
+      return;
+    }
+    if (!sheetConfig.url) {
+      showToast('Sambungan Google Sheets diperlukan untuk sejarah laluan.', 'error');
+      return;
+    }
+    const metaEl = document.getElementById('gpsHistoryMeta');
+    if (metaEl) metaEl.textContent = 'Memuatkan sejarah laluan dari Google Sheets...';
+    try {
+      const sep = sheetConfig.url.includes('?') ? '&' : '?';
+      const tok = sheetConfig.token ? `&token=${encodeURIComponent(sheetConfig.token)}` : '';
+      const url = `${sheetConfig.url}${sep}action=getGpsHistory&staffId=${encodeURIComponent(staffId)}&date=${encodeURIComponent(dateVal || '')}${tok}`;
+      const res = await fetch(url, { method: 'GET' });
+      const data = await res.json();
+      if (!data || !data.ok) throw new Error(data?.error || 'Gagal memuat sejarah GPS.');
+      gpsHistoryRoute = Array.isArray(data.history) ? data.history : [];
+      const clearBtn = document.getElementById('btnClearGpsHistory');
+      if (clearBtn) clearBtn.hidden = gpsHistoryRoute.length === 0;
+      if (metaEl) {
+        metaEl.textContent = gpsHistoryRoute.length > 0
+          ? `Dipaparkan: ${gpsHistoryRoute.length} titik laluan (${dateVal || '5 hari bekerja terkini'}) · Data sebelum ${data.cutoffDate || '—'} dipadam automatik.`
+          : `Tiada rekod laluan GPS ditemui untuk tarikh ${dateVal || 'dipilih'} (simpanan 5 hari bekerja terkini sahaja).`;
+      }
+      if (gpsHistoryRoute.length > 0) {
+        mapViewMode = 'live';
+        leafletFittedOnce = false;
+        renderLocations();
+        showToast(`Sejarah laluan dimuat (${gpsHistoryRoute.length} titik).`, 'success');
+      }
+    } catch (err) {
+      if (metaEl) metaEl.textContent = `Ralat: ${err.message}`;
+      showToast(`Gagal muat sejarah GPS: ${err.message}`, 'error');
+    }
+  }
+
+  function tryAutoStartLiveGps() {
+    const sched = getMyWorkSchedule();
+    if (!sched.active || gpsActive || !gpsProfile.autoStart || !gpsProfile.name) return;
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+        if (status.state === 'granted') {
+          startLiveGps(true);
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function startBackgroundTimers() {
+    // 1. Semak waktu kerja MYT setiap 30 saat (auto-henti jam 17:30, auto-mula jam 08:30 jika dibenarkan)
+    if (gpsScheduleTimer) clearInterval(gpsScheduleTimer);
+    gpsScheduleTimer = setInterval(() => {
+      const sched = getMyWorkSchedule();
+      if (gpsActive && !sched.active) {
+        stopLiveGps('tamat_waktu_kerja', false);
+        showToast('Waktu kerja tamat (5:30 petang) — Live GPS dihentikan secara automatik.', 'info');
+      } else if (!gpsActive && sched.active && gpsProfile.autoStart && gpsProfile.name) {
+        tryAutoStartLiveGps();
+      } else {
+        updateLiveGpsGlobalBar();
+        if (currentView === 'locations') renderLiveGpsPanel();
+      }
+    }, 30 * 1000);
+
+    // 2. Auto-refresh Live GPS Admin dalam waktu kerja sahaja (jimat kuota)
+    if (gpsAdminPollTimer) clearInterval(gpsAdminPollTimer);
+    gpsAdminPollTimer = setInterval(() => {
+      if (!isAdminMode || document.visibilityState !== 'visible') return;
+      if (currentView !== 'locations' && currentView !== 'dashboard') return;
+      if (getMyWorkSchedule().active) {
+        fetchLiveGps(true);
+      }
+    }, GPS_ADMIN_POLL_MS);
+
+    // 3. Auto-retry baris gilir luar talian setiap 30 saat
+    if (gpsQueueRetryTimer) clearInterval(gpsQueueRetryTimer);
+    gpsQueueRetryTimer = setInterval(() => {
+      if (pendingSyncQueue.length > 0 && navigator.onLine !== false) {
+        flushPendingQueue(true);
+      }
+    }, 30 * 1000);
+
+    window.addEventListener('online', () => {
+      if (pendingSyncQueue.length > 0) flushPendingQueue(false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && gpsActive) requestGpsWakeLock();
+    });
   }
 
   function updateStorageIndicator(ok) {
@@ -840,6 +1694,15 @@
     if (!isAdminMode && currentView === 'reports') {
       switchView('dashboard');
     }
+    if (!isAdminMode) {
+      selectedStaffId = null;
+      gpsHistoryRoute = [];
+    } else if (sheetConfig.url) {
+      fetchLiveGps(true);
+    }
+    renderLiveGpsPanel();
+    if (currentView === 'locations') renderLocations();
+    if (currentView === 'dashboard') renderDashboard();
   }
 
   function openAdminRoleModal() {
@@ -1021,6 +1884,7 @@
         const mapLink = mapsUrl(rec.lat || logger.location.lat, rec.lng || logger.location.lng, rec.locationName || logger.location.name);
         const nextBtnLabel = rec.retrieved === 'belum' ? '1. Rekod Pengambilan' : '2. Kerosakan & Pembaikan';
         const nextTab = rec.retrieved === 'belum' ? 0 : 1;
+        const nearTech = findNearestOnlineStaff(rec.lat || logger.location.lat, rec.lng || logger.location.lng);
         return `
           <div class="priority-item status-${escapeHtml(rec.status)}">
             <div class="priority-top">
@@ -1032,6 +1896,7 @@
                 <div class="priority-meta">
                   <span>📍 ${escapeHtml(rec.locationName || logger.location.name)}</span>
                   <span>🕒 ${formatDateTime(rec.faultDate)}</span>
+                  ${nearTech ? `<span class="nearest-tech-chip">🚐 Terdekat: ${escapeHtml(nearTech.staff.name)} (${formatDistanceM(nearTech.distanceM)})</span>` : ''}
                   ${mapLink ? `<a href="${mapLink}" target="_blank" rel="noopener">Buka Peta ↗</a>` : ''}
                 </div>
               </div>
@@ -1417,93 +2282,161 @@
       .sort((a, b) => a.district.localeCompare(b.district));
   }
 
-  function renderLocations() {
-    document.getElementById('btnMapGoogle')?.classList.toggle('active', mapViewMode === 'google');
-    document.getElementById('btnMapPlot')?.classList.toggle('active', mapViewMode === 'plot');
+  function destroyLeafletMap() {
+    if (leafletMap) {
+      try { leafletMap.remove(); } catch (e) { /* ignore */ }
+      leafletMap = null;
+      leafletLayerGroup = null;
+      leafletHistoryLayer = null;
+      leafletFittedOnce = false;
+    }
+  }
 
-    const withCoords = state.loggers
-      .map((l) => ({ logger: l, lat: parseFloat(l.location.lat), lng: parseFloat(l.location.lng) }))
-      .filter((x) => !Number.isNaN(x.lat) && !Number.isNaN(x.lng));
-
-    const mapWrap = document.getElementById('coordMapWrap');
-    if (withCoords.length === 0) {
-      mapWrap.innerHTML = `<div class="empty-state" style="padding-top:120px;"><strong>Tiada lokasi direkodkan</strong><span>Tambah lokasi pada DMA ID untuk paparan Google Maps.</span></div>`;
-      selectedPinId = null;
-    } else {
-      if (!selectedPinId || !withCoords.some((x) => x.logger.id === selectedPinId)) {
-        const firstUrgent = withCoords.find((x) => x.logger.status === 'rosak' || x.logger.status === 'diambil');
-        selectedPinId = (firstUrgent || withCoords[0]).logger.id;
-      }
-
-      const activePin = withCoords.find((x) => x.logger.id === selectedPinId) || withCoords[0];
-      const embedUrl = mapsEmbedUrl(activePin.lat, activePin.lng, 16);
-
-      if (mapViewMode === 'google' && embedUrl) {
-        mapWrap.innerHTML = `
-          <iframe
-            class="gmap-iframe"
-            src="${embedUrl}"
-            loading="lazy"
-            allowfullscreen
-            referrerpolicy="no-referrer-when-downgrade"
-            title="Google Maps — ${escapeHtml(activePin.logger.id)}"
-          ></iframe>
-        `;
-      } else {
-        const lats = withCoords.map((x) => x.lat);
-        const lngs = withCoords.map((x) => x.lng);
-        let minLat = Math.min(...lats);
-        let maxLat = Math.max(...lats);
-        let minLng = Math.min(...lngs);
-        let maxLng = Math.max(...lngs);
-        const padLat = Math.max((maxLat - minLat) * 0.25, 0.08);
-        const padLng = Math.max((maxLng - minLng) * 0.25, 0.08);
-        minLat -= padLat; maxLat += padLat;
-        minLng -= padLng; maxLng += padLng;
-
-        const W = 720, H = 360, M = 42;
-        const toX = (lng) => M + ((lng - minLng) / (maxLng - minLng || 1)) * (W - M * 2);
-        const toY = (lat) => H - M - ((lat - minLat) / (maxLat - minLat || 1)) * (H - M * 2);
-
-        const pinsSvg = withCoords.map(({ logger, lat, lng }) => {
-          const x = toX(lng);
-          const y = toY(lat);
-          const disp = loggerDisplayStatus(logger);
-          const color = STATUS_META[disp]?.color || '#059669';
-          const isSel = logger.id === selectedPinId;
-          return `
-            <g class="map-pin" data-pin-id="${escapeHtml(logger.id)}" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
-              ${isSel ? `<circle r="22" fill="${color}" opacity="0.18"><animate attributeName="r" values="16;26;16" dur="2s" repeatCount="indefinite"/></circle>` : ''}
-              <circle class="pin-core" r="${isSel ? 11 : 9}" fill="${color}" stroke="#ffffff" stroke-width="${isSel ? 3.5 : 2.5}" />
-              <text class="map-pin-label" x="0" y="${isSel ? -16 : -14}" text-anchor="middle">${escapeHtml(logger.id)}</text>
-            </g>
-          `;
-        }).join('');
-
-        mapWrap.innerHTML = `
-          <svg class="coord-map-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-            <text x="14" y="22" font-size="11" fill="#64748b" font-weight="600">Utara ↑ · Lat ${maxLat.toFixed(2)}°</text>
-            <text x="14" y="${H - 12}" font-size="11" fill="#64748b" font-weight="600">Lat ${minLat.toFixed(2)}° · Lng ${minLng.toFixed(2)}° – ${maxLng.toFixed(2)}°</text>
-            ${pinsSvg}
-          </svg>
-        `;
-
-        mapWrap.querySelectorAll('[data-pin-id]').forEach((pin) => {
-          pin.addEventListener('click', () => {
-            selectedPinId = pin.dataset.pinId;
-            renderLocations();
-          });
-        });
-      }
+  function renderLeafletLiveMap(mapWrap, withCoords, visibleStaff) {
+    if (typeof window.L === 'undefined') {
+      destroyLeafletMap();
+      return false;
     }
 
-    // Selected pin panel
-    const sel = state.loggers.find((l) => l.id === selectedPinId);
+    let container = document.getElementById('leafletLiveMap');
+    if (!container || !leafletMap) {
+      destroyLeafletMap();
+      mapWrap.innerHTML = '<div id="leafletLiveMap" class="leaflet-live-map"></div>';
+      container = document.getElementById('leafletLiveMap');
+      leafletMap = window.L.map(container, { zoomControl: true }).setView([3.139, 101.6869], 11);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap',
+      }).addTo(leafletMap);
+      leafletLayerGroup = window.L.layerGroup().addTo(leafletMap);
+      leafletHistoryLayer = window.L.layerGroup().addTo(leafletMap);
+      leafletFittedOnce = false;
+    } else {
+      leafletLayerGroup.clearLayers();
+      leafletHistoryLayer.clearLayers();
+    }
+
+    const boundsPts = [];
+
+    // 1. Plot semua stesen Data Logger (DMA)
+    withCoords.forEach(({ logger, lat, lng }) => {
+      const disp = loggerDisplayStatus(logger);
+      const color = STATUS_META[disp]?.color || '#059669';
+      const icon = window.L.divIcon({
+        className: 'custom-dma-marker',
+        html: `<div class="leaflet-dma-pin" style="background:${color};" title="${escapeHtml(logger.id)}">D</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      const marker = window.L.marker([lat, lng], { icon }).addTo(leafletLayerGroup);
+      marker.bindTooltip(`${logger.id} · ${STATUS_META[disp]?.short || logger.status}`, { direction: 'top', offset: [0, -10] });
+      marker.on('click', () => {
+        selectedStaffId = null;
+        selectedPinId = logger.id;
+        renderSelectedPinPanel();
+      });
+      boundsPts.push([lat, lng]);
+    });
+
+    // 2. Plot lokasi Live GPS Staf (ikut peranan Admin / Juruteknik)
+    visibleStaff.forEach((s) => {
+      if (Number.isNaN(s.lat) || Number.isNaN(s.lng)) return;
+      const online = isStaffOnline(s);
+      const shortName = String(s.name || s.staffId).split(' ')[0].slice(0, 14);
+      const icon = window.L.divIcon({
+        className: 'custom-staff-marker',
+        html: `<div class="leaflet-staff-pin ${online ? '' : 'staff-offline'}"><span class="staff-pin-dot"></span><span>${escapeHtml(shortName)}</span></div>`,
+        iconSize: [null, 24],
+        iconAnchor: [35, 12],
+      });
+      const marker = window.L.marker([s.lat, s.lng], { icon, zIndexOffset: 500 }).addTo(leafletLayerGroup);
+      marker.bindTooltip(`${s.name} (${online ? 'Online' : 'Offline'}) · ${s.workStatus || ''}`, { direction: 'top', offset: [0, -10] });
+      marker.on('click', () => {
+        selectedStaffId = s.staffId;
+        renderSelectedPinPanel();
+      });
+      boundsPts.push([s.lat, s.lng]);
+    });
+
+    // 3. Plot Sejarah Laluan 5 Hari Bekerja (Mod Admin)
+    if (isAdminMode && gpsHistoryRoute.length > 0) {
+      const latLngs = gpsHistoryRoute.map((p) => [p.lat, p.lng]);
+      window.L.polyline(latLngs, { color: '#7c3aed', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(leafletHistoryLayer);
+      gpsHistoryRoute.forEach((p, idx) => {
+        const isEdge = idx === 0 || idx === gpsHistoryRoute.length - 1;
+        window.L.circleMarker([p.lat, p.lng], {
+          radius: isEdge ? 7 : 4,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: idx === 0 ? '#059669' : (idx === gpsHistoryRoute.length - 1 ? '#dc2626' : '#7c3aed'),
+          fillOpacity: 1,
+        }).bindTooltip(`${p.name} · ${p.dateMY} ${p.timeMY} (${p.workStatus || ''})`).addTo(leafletHistoryLayer);
+        boundsPts.push([p.lat, p.lng]);
+      });
+    }
+
+    if (!leafletFittedOnce && boundsPts.length > 0) {
+      if (boundsPts.length === 1) leafletMap.setView(boundsPts[0], 15);
+      else leafletMap.fitBounds(boundsPts, { padding: [36, 36], maxZoom: 16 });
+      leafletFittedOnce = true;
+    }
+    setTimeout(() => { try { leafletMap?.invalidateSize(); } catch (e) {} }, 120);
+    return true;
+  }
+
+  function renderSelectedPinPanel() {
     const panel = document.getElementById('selectedPinPanel');
+    const heading = document.getElementById('selectedPinHeading');
+    if (!panel) return;
+
+    if (selectedStaffId) {
+      const staff = getVisibleLiveStaff().find((s) => s.staffId === selectedStaffId);
+      if (staff) {
+        if (heading) heading.textContent = 'Staf Live GPS Dipilih';
+        const online = isStaffOnline(staff);
+        const gUrl = mapsUrl(staff.lat, staff.lng, staff.name);
+        const wazeUrl = `https://waze.com/ul?ll=${encodeURIComponent(`${staff.lat},${staff.lng}`)}&navigate=yes`;
+        const targetObj = staff.targetDma ? state.loggers.find((l) => l.id === staff.targetDma) : null;
+        const distTarget = targetObj ? haversineMeters(staff.lat, staff.lng, targetObj.location.lat, targetObj.location.lng) : null;
+        panel.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span class="logger-code" style="background:#f5f3ff;color:#5b21b6;">LIVE GPS</span>
+            <span class="badge ${online ? 'badge-normal' : 'badge-diambil'}"><span class="dot ${online ? 'dot-ok' : 'dot-amber'}"></span>${online ? 'Online' : 'Offline'}</span>
+          </div>
+          <h3 style="margin:4px 0;">${escapeHtml(staff.name)}</h3>
+          <div class="meta-box">
+            <div class="meta-label">STATUS KERJA &amp; ZON</div>
+            <div class="meta-val">${escapeHtml(staff.workStatus || 'Aktif')} · <strong>${escapeHtml(staff.zone || '—')}</strong></div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">KOORDINAT &amp; KETEPATAN</div>
+            <div class="meta-val"><code>${Number(staff.lat).toFixed(5)}, ${Number(staff.lng).toFixed(5)}</code>${staff.accuracy ? ` (±${Math.round(staff.accuracy)}m)` : ''}</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">KEMASKINI TERAKHIR</div>
+            <div class="meta-val">${escapeHtml(formatRelativeAge(staff.updatedAt))}${staff.battery !== null && staff.battery !== undefined ? ` · Bateri: 🔋${staff.battery}%` : ''}</div>
+          </div>
+          ${staff.targetDma ? `<div class="meta-box"><div class="meta-label">DMA SASARAN</div><div class="meta-val"><code>${escapeHtml(staff.targetDma)}</code>${distTarget !== null ? ` · Jarak: <strong>${formatDistanceM(distTarget)}</strong>` : ''}</div></div>` : ''}
+          ${staff.nearbyDma ? `<div class="meta-box"><div class="meta-label">DI TAPAK DMA</div><div class="meta-val"><span class="chip chip-geofence">${escapeHtml(staff.nearbyDma)} (${staff.nearbyDistM || 0}m)</span></div></div>` : ''}
+          <div class="btn-row">
+            ${gUrl ? `<a class="btn btn-sm btn-primary" href="${gUrl}" target="_blank" rel="noopener">Google Maps ↗</a>` : ''}
+            <a class="btn btn-sm btn-secondary" href="${wazeUrl}" target="_blank" rel="noopener">Waze ↗</a>
+            <button class="btn btn-sm btn-secondary" data-copy-coords="${escapeHtml(`${staff.lat}, ${staff.lng}`)}" type="button">Salin GPS</button>
+          </div>
+        `;
+        return;
+      }
+      selectedStaffId = null;
+    }
+
+    if (heading) heading.textContent = 'Stesen DMA Dipilih';
+    const sel = state.loggers.find((l) => l.id === selectedPinId);
     if (!sel) {
-      panel.innerHTML = '<div class="empty-state"><span>Pilih satu pin stesen pada peta.</span></div>';
+      panel.innerHTML = '<div class="empty-state"><span>Pilih satu pin stesen DMA atau staf pada peta.</span></div>';
     } else {
       const gUrl = mapsUrl(sel.location.lat, sel.location.lng, sel.location.name);
+      const wazeUrl = sel.location.lat && sel.location.lng ? `https://waze.com/ul?ll=${encodeURIComponent(`${sel.location.lat},${sel.location.lng}`)}&navigate=yes` : '';
+      const nearTech = findNearestOnlineStaff(sel.location.lat, sel.location.lng);
       panel.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <span class="logger-code">${escapeHtml(sel.id)}</span>
@@ -1522,14 +2455,127 @@
           <div class="meta-label">JENIS DATA LOGGER</div>
           <div class="meta-val"><span class="chip chip-info">${escapeHtml(sel.category || 'Lain-lain')}</span></div>
         </div>
+        ${nearTech ? `<div class="meta-box"><div class="meta-label">JURUTEKNIK AKTIF TERDEKAT</div><div class="meta-val"><span class="nearest-tech-chip">🚐 ${escapeHtml(nearTech.staff.name)} (${formatDistanceM(nearTech.distanceM)})</span></div></div>` : ''}
         ${sel.location.accessNotes ? `<div class="meta-box"><div class="meta-label">Nota Akses / Mercu Tanda</div><div style="font-size:12.5px;margin-top:2px;">${escapeHtml(sel.location.accessNotes)}</div></div>` : ''}
         <div class="btn-row">
-          ${gUrl ? `<a class="btn btn-sm btn-primary" href="${gUrl}" target="_blank" rel="noopener">Navigasi Google Maps ↗</a>` : ''}
+          ${gUrl ? `<a class="btn btn-sm btn-primary" href="${gUrl}" target="_blank" rel="noopener">Google Maps ↗</a>` : ''}
+          ${wazeUrl ? `<a class="btn btn-sm btn-secondary" href="${wazeUrl}" target="_blank" rel="noopener">Waze ↗</a>` : ''}
           <button class="btn btn-sm btn-secondary" data-copy-coords="${escapeHtml(`${sel.location.lat}, ${sel.location.lng}`)}" type="button">Salin GPS</button>
           <button class="btn btn-sm btn-secondary" data-view-logger="${escapeHtml(sel.id)}" type="button">Butiran Penuh</button>
         </div>
       `;
     }
+  }
+
+  function renderLocations() {
+    renderLiveGpsPanel();
+    document.getElementById('btnMapLive')?.classList.toggle('active', mapViewMode === 'live');
+    document.getElementById('btnMapGoogle')?.classList.toggle('active', mapViewMode === 'google');
+    document.getElementById('btnMapPlot')?.classList.toggle('active', mapViewMode === 'plot');
+
+    const withCoords = state.loggers
+      .map((l) => ({ logger: l, lat: parseFloat(l.location.lat), lng: parseFloat(l.location.lng) }))
+      .filter((x) => !Number.isNaN(x.lat) && !Number.isNaN(x.lng));
+    const visibleStaff = getVisibleLiveStaff();
+
+    const mapWrap = document.getElementById('coordMapWrap');
+    if (withCoords.length === 0 && visibleStaff.length === 0) {
+      destroyLeafletMap();
+      mapWrap.innerHTML = `<div class="empty-state" style="padding-top:120px;"><strong>Tiada lokasi direkodkan</strong><span>Tambah lokasi pada DMA ID atau aktifkan Live GPS untuk paparan peta.</span></div>`;
+      selectedPinId = null;
+    } else {
+      if (withCoords.length > 0 && (!selectedPinId || !withCoords.some((x) => x.logger.id === selectedPinId))) {
+        const firstUrgent = withCoords.find((x) => x.logger.status === 'rosak' || x.logger.status === 'diambil');
+        selectedPinId = (firstUrgent || withCoords[0]).logger.id;
+      }
+
+      if (mapViewMode === 'live' && renderLeafletLiveMap(mapWrap, withCoords, visibleStaff)) {
+        // Leaflet live multi-pin rendered
+      } else {
+        destroyLeafletMap();
+        const activePin = withCoords.find((x) => x.logger.id === selectedPinId) || withCoords[0];
+        const embedUrl = activePin ? mapsEmbedUrl(activePin.lat, activePin.lng, 16) : '';
+
+        if (mapViewMode === 'google' && embedUrl) {
+          mapWrap.innerHTML = `
+            <iframe
+              class="gmap-iframe"
+              src="${embedUrl}"
+              loading="lazy"
+              allowfullscreen
+              referrerpolicy="no-referrer-when-downgrade"
+              title="Google Maps — ${escapeHtml(activePin.logger.id)}"
+            ></iframe>
+          `;
+        } else {
+          const allPts = [
+            ...withCoords.map((x) => ({ lat: x.lat, lng: x.lng })),
+            ...visibleStaff.filter((s) => !Number.isNaN(s.lat) && !Number.isNaN(s.lng)).map((s) => ({ lat: s.lat, lng: s.lng })),
+          ];
+          const lats = allPts.map((x) => x.lat);
+          const lngs = allPts.map((x) => x.lng);
+          let minLat = Math.min(...lats);
+          let maxLat = Math.max(...lats);
+          let minLng = Math.min(...lngs);
+          let maxLng = Math.max(...lngs);
+          const padLat = Math.max((maxLat - minLat) * 0.25, 0.08);
+          const padLng = Math.max((maxLng - minLng) * 0.25, 0.08);
+          minLat -= padLat; maxLat += padLat;
+          minLng -= padLng; maxLng += padLng;
+
+          const W = 720, H = 360, M = 42;
+          const toX = (lng) => M + ((lng - minLng) / (maxLng - minLng || 1)) * (W - M * 2);
+          const toY = (lat) => H - M - ((lat - minLat) / (maxLat - minLat || 1)) * (H - M * 2);
+
+          const pinsSvg = withCoords.map(({ logger, lat, lng }) => {
+            const x = toX(lng);
+            const y = toY(lat);
+            const disp = loggerDisplayStatus(logger);
+            const color = STATUS_META[disp]?.color || '#059669';
+            const isSel = logger.id === selectedPinId && !selectedStaffId;
+            return `
+              <g class="map-pin" data-pin-id="${escapeHtml(logger.id)}" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
+                ${isSel ? `<circle r="22" fill="${color}" opacity="0.18"><animate attributeName="r" values="16;26;16" dur="2s" repeatCount="indefinite"/></circle>` : ''}
+                <circle class="pin-core" r="${isSel ? 11 : 9}" fill="${color}" stroke="#ffffff" stroke-width="${isSel ? 3.5 : 2.5}" />
+                <text class="map-pin-label" x="0" y="${isSel ? -16 : -14}" text-anchor="middle">${escapeHtml(logger.id)}</text>
+              </g>
+            `;
+          }).join('');
+
+          const staffSvg = visibleStaff.map((s) => {
+            if (Number.isNaN(s.lat) || Number.isNaN(s.lng)) return '';
+            const x = toX(s.lng);
+            const y = toY(s.lat);
+            const color = isStaffOnline(s) ? '#7c3aed' : '#64748b';
+            return `
+              <g class="map-pin" data-select-staff-pin="${escapeHtml(s.staffId)}" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})">
+                <circle r="10" fill="${color}" stroke="#ffffff" stroke-width="2.5" />
+                <text class="map-pin-label" x="0" y="-15" text-anchor="middle" fill="#5b21b6">${escapeHtml(s.name.split(' ')[0])}</text>
+              </g>
+            `;
+          }).join('');
+
+          mapWrap.innerHTML = `
+            <svg class="coord-map-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+              <text x="14" y="22" font-size="11" fill="#64748b" font-weight="600">Utara ↑ · Lat ${maxLat.toFixed(2)}°</text>
+              <text x="14" y="${H - 12}" font-size="11" fill="#64748b" font-weight="600">Lat ${minLat.toFixed(2)}° · Lng ${minLng.toFixed(2)}° – ${maxLng.toFixed(2)}°</text>
+              ${pinsSvg}
+              ${staffSvg}
+            </svg>
+          `;
+
+          mapWrap.querySelectorAll('[data-pin-id]').forEach((pin) => {
+            pin.addEventListener('click', () => {
+              selectedStaffId = null;
+              selectedPinId = pin.dataset.pinId;
+              renderLocations();
+            });
+          });
+        }
+      }
+    }
+
+    renderSelectedPinPanel();
 
     // Grouped by District
     const groups = groupLoggersByDistrict();
@@ -2404,7 +3450,7 @@
       dmaId: logger.id,
       logger: stripPhotosForSheet(logger),
       record: stripPhotosForSheet(recordData),
-    });
+    }, { confirmToast: true });
     hideModal('faultModal');
     renderAll();
     if (!document.getElementById('detailModal').hidden) openLoggerDetail(logger.id);
@@ -2747,8 +3793,110 @@
     });
     document.getElementById('btnViewCards').addEventListener('click', () => { loggerViewMode = 'cards'; renderLoggers(); });
     document.getElementById('btnViewTable').addEventListener('click', () => { loggerViewMode = 'table'; renderLoggers(); });
+    document.getElementById('btnMapLive')?.addEventListener('click', () => { mapViewMode = 'live'; leafletFittedOnce = false; renderLocations(); });
     document.getElementById('btnMapGoogle')?.addEventListener('click', () => { mapViewMode = 'google'; renderLocations(); });
     document.getElementById('btnMapPlot')?.addEventListener('click', () => { mapViewMode = 'plot'; renderLocations(); });
+
+    // Live GPS & Offline Queue Controls
+    document.getElementById('gpsStaffName')?.addEventListener('input', (e) => {
+      gpsProfile.name = e.target.value.trim();
+      saveGpsProfile();
+    });
+    document.getElementById('gpsStaffZone')?.addEventListener('change', (e) => {
+      gpsProfile.zone = e.target.value;
+      saveGpsProfile();
+      if (gpsActive) sendLiveGpsPing(true);
+    });
+    document.getElementById('gpsTargetDma')?.addEventListener('change', (e) => {
+      gpsProfile.targetDma = e.target.value;
+      saveGpsProfile();
+      if (gpsActive) sendLiveGpsPing(true);
+    });
+    document.getElementById('gpsWorkStatus')?.addEventListener('change', (e) => {
+      gpsProfile.workStatus = e.target.value;
+      saveGpsProfile();
+      if (gpsActive) sendLiveGpsPing(true);
+    });
+    document.getElementById('gpsAutoStartCheck')?.addEventListener('change', (e) => {
+      gpsProfile.autoStart = e.target.checked;
+      saveGpsProfile();
+      updateLiveGpsGlobalBar();
+      if (gpsProfile.autoStart && getMyWorkSchedule().active && !gpsActive && gpsProfile.name) {
+        startLiveGps(false);
+      }
+    });
+    document.getElementById('btnStartLiveGps')?.addEventListener('click', () => startLiveGps(false));
+    document.getElementById('btnStopLiveGps')?.addEventListener('click', () => stopLiveGps('offline', false));
+    document.getElementById('btnStopLiveFromBar')?.addEventListener('click', () => stopLiveGps('offline', false));
+    document.getElementById('btnOpenLiveMapFromBar')?.addEventListener('click', () => {
+      mapViewMode = 'live';
+      switchView('locations');
+    });
+    document.getElementById('btnForceGpsPing')?.addEventListener('click', async () => {
+      await sendLiveGpsPing(true);
+      showToast('Lokasi GPS semasa dikemaskini ke Google Sheets.', 'success');
+    });
+    document.getElementById('btnRefreshLiveGps')?.addEventListener('click', () => fetchLiveGps(false));
+    document.getElementById('gpsZoneFilter')?.addEventListener('change', (e) => {
+      gpsZoneFilterVal = e.target.value || 'all';
+      leafletFittedOnce = false;
+      renderLocations();
+    });
+    document.getElementById('btnLoadGpsHistory')?.addEventListener('click', fetchGpsHistory);
+    document.getElementById('btnClearGpsHistory')?.addEventListener('click', () => {
+      gpsHistoryRoute = [];
+      const clearBtn = document.getElementById('btnClearGpsHistory');
+      if (clearBtn) clearBtn.hidden = true;
+      const metaEl = document.getElementById('gpsHistoryMeta');
+      if (metaEl) metaEl.textContent = 'Paparan laluan ditutup. Data sejarah dipadam automatik selepas 5 hari bekerja.';
+      renderLocations();
+    });
+    document.getElementById('btnSaveGpsHolidays')?.addEventListener('click', async () => {
+      if (!isAdminMode) return;
+      const raw = document.getElementById('gpsHolidaysInput')?.value || '';
+      const parsed = raw.split(/[\s,;]+/).map((s) => s.trim()).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s));
+      saveGpsHolidaysLocal(parsed);
+      if (sheetConfig.url) {
+        const ok = await sheetPost({ action: 'saveGpsSettings', holidays: gpsHolidays }, false);
+        if (ok) showToast(`Senarai cuti umum disimpan (${gpsHolidays.length} tarikh).`, 'success');
+      } else {
+        showToast(`Senarai cuti umum disimpan tempatan (${gpsHolidays.length} tarikh).`, 'success');
+      }
+      renderLiveGpsPanel();
+    });
+    document.getElementById('btnCleanupGpsNow')?.addEventListener('click', async () => {
+      if (!isAdminMode) return;
+      if (!sheetConfig.url) {
+        showToast('Sambungan Google Sheets diperlukan.', 'error');
+        return;
+      }
+      try {
+        const res = await fetch(sheetConfig.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'cleanupGpsNow', token: sheetConfig.token || '' }),
+        });
+        const data = await res.json();
+        if (data && data.ok && data.result) {
+          showToast(`Pembersihan selesai! ${data.result.deletedHistory} sejarah & ${data.result.deletedLive} sesi > 5 hari bekerja dipadam (tarikh potong: ${data.result.cutoffDate}).`, 'success');
+          fetchLiveGps(true);
+        } else {
+          throw new Error(data?.error || 'Sila kemaskini kod google-apps-script.gs v46 dahulu.');
+        }
+      } catch (err) {
+        showToast(`Gagal bersih data: ${err.message}`, 'error');
+      }
+    });
+    document.getElementById('btnGeofenceQuickRecord')?.addEventListener('click', () => {
+      if (!gpsNearbyDma?.logger) return;
+      openFaultModal(gpsNearbyDma.logger.id, null, 0);
+      if (gpsLastCoords) {
+        document.getElementById('fRetrievalLat').value = gpsLastCoords.lat.toFixed(6);
+        document.getElementById('fRetrievalLng').value = gpsLastCoords.lng.toFixed(6);
+        updateRetrievalMapPreview();
+      }
+    });
+    document.getElementById('btnRetryQueueNow')?.addEventListener('click', () => flushPendingQueue(false));
 
     // Modal tabs & controls
     document.querySelectorAll('.modal-tab').forEach((tab, idx) => {
@@ -2847,6 +3995,7 @@
       sheetConfig.url = url;
       sheetConfig.token = token;
       sheetConfig.autoSync = autoSync;
+      sheetConfig.disconnected = false;
       saveSheetConfig();
       const ok = await sheetPull(false);
       if (ok && state.loggers.length === 0) {
@@ -2882,7 +4031,7 @@
         'Putuskan Sambungan Google Sheets?',
         'Data tempatan pada peranti ini tidak akan dipadam. Anda boleh sambung semula bila-bila masa.',
         () => {
-          sheetConfig = { url: '', token: '', autoSync: true, lastSync: '', sheetName: '' };
+          sheetConfig = { url: '', token: '', autoSync: true, lastSync: '', sheetName: '', disconnected: true };
           saveSheetConfig();
           renderSheetConfigInputs();
           showToast('Sambungan Google Sheets diputuskan.', 'success');
@@ -2915,8 +4064,29 @@
     document.body.addEventListener('click', (e) => {
       const pinSel = e.target.closest('[data-select-map-pin]');
       if (pinSel) {
+        selectedStaffId = null;
         selectedPinId = pinSel.dataset.selectMapPin;
         renderLocations();
+        if (mapViewMode === 'live' && leafletMap) {
+          const targetL = state.loggers.find((l) => l.id === selectedPinId);
+          if (targetL && targetL.location.lat && targetL.location.lng) {
+            leafletMap.setView([parseFloat(targetL.location.lat), parseFloat(targetL.location.lng)], 16);
+          }
+        }
+        document.getElementById('coordMapWrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      const staffSel = e.target.closest('[data-select-staff-pin]');
+      if (staffSel) {
+        selectedStaffId = staffSel.dataset.selectStaffPin;
+        renderSelectedPinPanel();
+        if (mapViewMode === 'live' && leafletMap) {
+          const st = getVisibleLiveStaff().find((s) => s.staffId === selectedStaffId);
+          if (st && !Number.isNaN(st.lat) && !Number.isNaN(st.lng)) {
+            leafletMap.setView([st.lat, st.lng], 16);
+          }
+        }
         document.getElementById('coordMapWrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
@@ -3046,10 +4216,26 @@
   }
 
   bindEvents();
+  initBatteryMonitor();
   applyRoleUi();
   renderAll();
   renderSheetConfigInputs();
+  renderOfflineQueueBanner();
+  startBackgroundTimers();
+  tryAutoStartLiveGps();
+
+  // Sokongan pautan terus ke Live GPS (?live=1)
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('live') === '1') {
+      mapViewMode = 'live';
+      switchView('locations');
+    }
+  } catch (e) { /* ignore */ }
+
   if (sheetConfig.url && sheetConfig.autoSync !== false) {
-    sheetPull(true);
+    sheetPull(true).then(() => {
+      if (pendingSyncQueue.length > 0) flushPendingQueue(true);
+    });
   }
 })();

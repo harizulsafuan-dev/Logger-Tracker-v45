@@ -9,10 +9,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="LoggerTrack MY" />
   <meta name="description" content="Sistem pengurusan status terkini, rekod kerosakan, pengambilan data, data selepas pembaikan dan lokasi data logger." />
-  <title>LoggerTrack MY — Status & Kerosakan Data Logger</title>
+  <title>LoggerTrack MY — Status, Kerosakan &amp; Live GPS Data Logger</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -110,6 +111,36 @@
           </button>
         </div>
       </header>
+
+      <!-- Live GPS Global Status Strip (Transparent & Working-Hours Enforced) -->
+      <div class="live-gps-bar no-print" id="liveGpsGlobalBar" hidden>
+        <div class="live-gps-bar-left">
+          <span class="gps-pulse-dot" id="liveGpsGlobalDot"></span>
+          <span id="liveGpsGlobalText">GPS Kerja Aktif (Isnin–Jumaat, 08:30–17:30 MYT)</span>
+        </div>
+        <div class="live-gps-bar-actions">
+          <button class="btn btn-xs btn-secondary" id="btnOpenLiveMapFromBar" type="button">Buka Peta Live</button>
+          <button class="btn btn-xs btn-danger" id="btnStopLiveFromBar" type="button">Henti GPS</button>
+        </div>
+      </div>
+
+      <!-- Geofence Arrival Banner (within 100m of any DMA station) -->
+      <div class="geofence-banner no-print" id="geofenceArrivalBanner" hidden>
+        <div class="geofence-banner-text">
+          <span class="chip chip-geofence">📍 Di Tapak DMA</span>
+          <span id="geofenceArrivalText">Anda berada berhampiran stesen DMA.</span>
+        </div>
+        <button class="btn btn-sm btn-primary" id="btnGeofenceQuickRecord" type="button">+ Rekod Pengambilan Sekarang</button>
+      </div>
+
+      <!-- Offline Auto-Retry Queue Banner -->
+      <div class="offline-queue-banner no-print" id="offlineQueueBanner" hidden>
+        <div class="offline-queue-text">
+          <span class="dot dot-amber"></span>
+          <span id="offlineQueueText">Menunggu liputan internet — rekod akan dihantar automatik ke Google Sheets.</span>
+        </div>
+        <button class="btn btn-xs btn-secondary" id="btnRetryQueueNow" type="button">Cuba Hantar Sekarang</button>
+      </div>
 
       <!-- Demo Banner -->
       <div class="demo-banner no-print" id="demoBanner" hidden>
@@ -300,22 +331,157 @@
 
         <!-- VIEW 4: LOCATIONS & MAP -->
         <section class="view" id="view-locations">
+          <!-- Live GPS Control & Schedule Panel -->
+          <div class="card live-gps-card no-print" style="margin-bottom: 16px;">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live GPS Staf Lapangan</h2>
+                <p class="card-desc">Waktu aktif: <strong>Isnin–Jumaat, 8:30 pagi – 5:30 petang (MYT)</strong> · Auto-padam sejarah selepas <strong>5 hari bekerja</strong> · Penapis pintar 60s (&gt;30m)</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-normal" id="gpsScheduleBadge"><span class="dot dot-ok"></span>Menyemak waktu kerja...</span>
+                <span class="badge badge-pembaikan" id="gpsLiveOnlineCount" hidden>0 Staf Aktif</span>
+              </div>
+            </div>
+
+            <div class="live-gps-grid">
+              <!-- Staff Sender Controls -->
+              <div class="live-gps-box">
+                <div class="live-gps-box-title">Kongsi Lokasi Telefon Ini</div>
+                <div class="form-grid" style="gap:10px;">
+                  <div class="form-group">
+                    <label for="gpsStaffName">Nama Staf / Juruteknik</label>
+                    <input type="text" id="gpsStaffName" placeholder="cth: Ahmad Faizal" autocomplete="name" />
+                  </div>
+                  <div class="form-group">
+                    <label for="gpsStaffZone">Wilayah / Zon</label>
+                    <select id="gpsStaffZone">
+                      <option value="WTGH1">WTGH1</option>
+                      <option value="WTGH2">WTGH2</option>
+                      <option value="WTGH3">WTGH3</option>
+                      <option value="W.Selatan">W.Selatan</option>
+                      <option value="W.Utara">W.Utara</option>
+                      <option value="Lain-lain">Lain-lain</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="gpsTargetDma">DMA Sasaran (Pilihan)</label>
+                    <select id="gpsTargetDma">
+                      <option value="">— Tiada sasaran khusus —</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="gpsWorkStatus">Status Kerja Semasa</label>
+                    <select id="gpsWorkStatus">
+                      <option value="Dalam Perjalanan">🚗 Dalam Perjalanan</option>
+                      <option value="Di Tapak">📍 Di Tapak DMA</option>
+                      <option value="Selesai Tugasan">✅ Selesai Tugasan</option>
+                      <option value="Rehat">☕ Rehat</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label class="checkbox-label" style="margin-top:10px;">
+                  <input type="checkbox" id="gpsAutoStartCheck" />
+                  <span>Auto-aktifkan GPS apabila aplikasi dibuka dalam waktu bekerja (8:30–17:30, selepas kebenaran lokasi browser sekali sahaja)</span>
+                </label>
+
+                <div class="btn-row" style="margin-top:12px;">
+                  <button class="btn btn-primary btn-sm" id="btnStartLiveGps" type="button">▶ Mula Kongsi GPS</button>
+                  <button class="btn btn-danger btn-sm" id="btnStopLiveGps" type="button" hidden>⏹ Henti Kongsi</button>
+                  <button class="btn btn-secondary btn-sm" id="btnForceGpsPing" type="button" hidden>📍 Kemaskini Sekarang</button>
+                </div>
+
+                <div class="gps-self-telemetry" id="gpsSelfTelemetry">
+                  Status GPS: Tidak aktif. Tekan <strong>Mula Kongsi GPS</strong> dalam waktu bekerja (8:30 pagi – 5:30 petang).
+                </div>
+              </div>
+
+              <!-- Admin Team Monitor & 5-Workday History / Technician Privacy Panel -->
+              <div class="live-gps-box">
+                <div id="gpsAdminMonitorBox" hidden>
+                  <div class="live-gps-box-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span>🛡️ Pantauan Pasukan &amp; Sejarah 5 Hari (Admin)</span>
+                    <button class="btn btn-xs btn-secondary" id="btnRefreshLiveGps" type="button">↻ Segar Semula</button>
+                  </div>
+
+                  <div class="form-grid" style="gap:10px;">
+                    <div class="form-group">
+                      <label for="gpsZoneFilter">Tapis Zon di Peta</label>
+                      <select id="gpsZoneFilter">
+                        <option value="all">Semua Wilayah / Zon</option>
+                        <option value="WTGH1">WTGH1</option>
+                        <option value="WTGH2">WTGH2</option>
+                        <option value="WTGH3">WTGH3</option>
+                        <option value="W.Selatan">W.Selatan</option>
+                        <option value="W.Utara">W.Utara</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label for="gpsHistoryStaffSelect">Sejarah Laluan Staf (5 Hari Bekerja)</label>
+                      <select id="gpsHistoryStaffSelect">
+                        <option value="">— Pilih staf —</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label for="gpsHistoryDateSelect">Tarikh (5 Hari Bekerja Terkini)</label>
+                      <input type="date" id="gpsHistoryDateSelect" />
+                    </div>
+                    <div class="form-group" style="justify-content:flex-end;">
+                      <div class="btn-row">
+                        <button class="btn btn-sm btn-primary" id="btnLoadGpsHistory" type="button">🗺️ Papar Laluan</button>
+                        <button class="btn btn-sm btn-ghost" id="btnClearGpsHistory" type="button" hidden>✕ Tutup Laluan</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="gps-history-meta" id="gpsHistoryMeta">Data sejarah GPS dipadam secara automatik selepas 5 hari bekerja.</div>
+
+                  <details class="sheet-guide" style="margin-top:10px;">
+                    <summary>Tetapan Cuti Umum &amp; Pembersihan Data 5 Hari (Admin)</summary>
+                    <div style="margin-top:8px;">
+                      <label for="gpsHolidaysInput" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Tarikh Cuti Umum Malaysia (format YYYY-MM-DD, pisah dengan koma)</label>
+                      <input type="text" id="gpsHolidaysInput" placeholder="cth: 2026-01-01, 2026-02-01, 2026-08-31" style="width:100%;" />
+                      <div class="btn-row" style="margin-top:8px;">
+                        <button class="btn btn-xs btn-primary" id="btnSaveGpsHolidays" type="button">Simpan Cuti Umum</button>
+                        <button class="btn btn-xs btn-secondary" id="btnCleanupGpsNow" type="button">🗑 Bersih Data &gt; 5 Hari Sekarang</button>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+
+                <div id="gpsTechPrivacyBox">
+                  <div class="live-gps-box-title">🔒 Privasi &amp; Ketelusan Lokasi (Mod Juruteknik)</div>
+                  <div class="callout callout-amber" style="margin-top:6px;">
+                    <strong>Mod Juruteknik:</strong> Peta hanya memaparkan <strong>lokasi anda sendiri</strong> dan semua stesen Data Logger (DMA). Lokasi rakan sekerja lain hanya boleh dilihat dalam <strong>Mod Admin</strong>.
+                  </div>
+                  <ul class="gps-policy-list">
+                    <li><strong>Had Waktu Kerja:</strong> Isnin–Jumaat, 8:30 pagi – 5:30 petang sahaja (berhenti automatik jam 5:30 petang).</li>
+                    <li><strong>Auto-Padam 5 Hari Bekerja:</strong> Semua sejarah GPS lebih 5 hari bekerja dipadam secara automatik dari Google Sheets.</li>
+                    <li><strong>Geofence Tapak DMA:</strong> Auto-kesan apabila anda tiba dalam jarak 100m dari mana-mana stesen DMA.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="dashboard-grid locations-layout">
             <div class="card card-span-2">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">Peta Lokasi &amp; DMA ID</h2>
-                  <p class="card-desc">Paparan interaktif Google Maps bagi stesen dipilih, atau tukar ke Plot Semua Stesen (luar talian).</p>
+                  <h2 class="card-title">Peta Lokasi &amp; Live GPS</h2>
+                  <p class="card-desc">Peta interaktif semua stesen DMA &amp; lokasi live staf, Google Maps stesen dipilih, atau Plot luar talian.</p>
                 </div>
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                   <div class="segmented" role="group" aria-label="Mod peta">
-                    <button class="seg-btn active" id="btnMapGoogle" type="button">Google Maps</button>
+                    <button class="seg-btn active" id="btnMapLive" type="button">Peta Live</button>
+                    <button class="seg-btn" id="btnMapGoogle" type="button">Google Maps</button>
                     <button class="seg-btn" id="btnMapPlot" type="button">Plot Semua</button>
                   </div>
                   <div class="map-legend">
                     <span><i class="dot dot-red"></i> Diambil / Rosak</span>
-                    <span><i class="dot dot-ok"></i> Pemantauan / Normal</span>
-                    <span><i class="dot dot-selesai"></i> Siap Dibaik Pulih</span>
+                    <span><i class="dot dot-ok"></i> Normal / Pantau</span>
+                    <span><i class="dot dot-selesai"></i> Siap Baiki</span>
+                    <span><i class="dot dot-live-staff"></i> Staf Live GPS</span>
                   </div>
                 </div>
               </div>
@@ -325,12 +491,24 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">Stesen Dipilih</h2>
-                  <p class="card-desc">Maklumat lokasi &amp; pautan arah</p>
+                  <h2 class="card-title" id="selectedPinHeading">Stesen / Staf Dipilih</h2>
+                  <p class="card-desc">Maklumat lokasi, jarak &amp; pautan arah</p>
                 </div>
               </div>
               <div id="selectedPinPanel" class="selected-pin-panel"></div>
             </div>
+          </div>
+
+          <!-- Admin Live Staff List -->
+          <div class="card no-print" id="liveStaffListCard" style="margin-top: 16px;" hidden>
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Senarai Staf Live GPS (Pantauan Admin)</h2>
+                <p class="card-desc">Status terkini hingga 20 staf lapangan · klik mana-mana staf untuk fokus pada peta</p>
+              </div>
+              <span class="badge badge-normal" id="liveStaffListCount">0 direkod</span>
+            </div>
+            <div id="liveStaffListGrid" class="live-staff-grid"></div>
           </div>
 
           <div class="card" style="margin-top: 16px;">
@@ -1003,6 +1181,7 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="app.js"></script>
 </body>
 </html>

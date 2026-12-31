@@ -1,4 +1,4 @@
-const CACHE_NAME = 'loggertrack-my-v45';
+const CACHE_NAME = 'loggertrack-my-v46';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
