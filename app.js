@@ -3466,7 +3466,7 @@
       document.getElementById('fRetrievalLat').value = logger.location.lat || '';
       document.getElementById('fRetrievalLng').value = logger.location.lng || '';
     }
-    const knownTypes = ['Xilog+', 'Xilog 4G', 'Cello', 'i20'];
+    const knownTypes = ['Xilog+', 'Xilog 4G', 'Cello', 'i20', 'Lain-lain'];
     const typeEl = document.getElementById('fLoggerType');
     if (typeEl && (overwriteInputs || !typeEl.value) && knownTypes.includes(logger.category)) {
       typeEl.value = logger.category;
@@ -3690,6 +3690,10 @@
     if (activeLat && activeLng) {
       logger.location.lat = activeLat;
       logger.location.lng = activeLng;
+    }
+    if (recordData.loggerType) {
+      logger.category = recordData.loggerType;
+      logger.name = `${recordData.loggerType} — ${logger.location?.name || logger.id}`;
     }
     if (recordData.loggerUnitId) {
       logger.serialNo = recordData.loggerUnitId;
