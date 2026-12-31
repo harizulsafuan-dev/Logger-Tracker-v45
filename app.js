@@ -6,6 +6,7 @@
   const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbzHEHd6negDWoJydYaUTxlzKE9GSeLbetBZTA7Q6UTX3KV488LJzdsu1u3_vxMXyA-H/exec';
   const PENDING_QUEUE_KEY = 'loggertrack_my_pending_queue_v1';
   const GPS_PROFILE_KEY = 'loggertrack_my_gps_profile_v1';
+  const SAVED_PROFILES_KEY = 'loggertrack_my_saved_profiles_v1';
   const GPS_HOLIDAYS_KEY = 'loggertrack_my_gps_holidays_v1';
   const HARIZUL_SEEN_KEY = 'loggertrack_my_harizul_seen_recs_v1';
   const HARIZUL_NOTIFS_KEY = 'loggertrack_my_harizul_notifs_v1';
@@ -342,6 +343,7 @@
 
   // Live GPS State
   let gpsProfile = loadGpsProfile();
+  let savedProfiles = loadSavedProfiles();
   let gpsHolidays = loadGpsHolidays();
   let liveStaffList = [];
   let gpsHistoryRoute = [];
@@ -558,12 +560,151 @@
     return fresh;
   }
 
+  function isProfileSet() {
+    return Boolean(gpsProfile?.profileCompleted && String(gpsProfile?.name || '').trim());
+  }
+
+  function loadSavedProfiles() {
+    const defaults = [
+      { staffId: 'HARIZUL', name: 'Harizul', staffCode: '', zone: 'WTGH1' },
+      { staffId: 'SYAZWAN_IZZAT', name: 'Syazwan Izzat', staffCode: '', zone: 'WTGH1' },
+    ];
+    try {
+      const raw = localStorage.getItem(SAVED_PROFILES_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return mergeSavedProfilesList(defaults, parsed);
+      }
+    } catch (e) { /* ignore */ }
+    return defaults;
+  }
+
+  function mergeSavedProfilesList(baseList, incomingList) {
+    const byKey = new Map();
+    const addOne = (p) => {
+      if (!p) return;
+      const name = String(p.name || '').trim();
+      if (!name) return;
+      const key = name.toUpperCase();
+      const prev = byKey.get(key) || {};
+      byKey.set(key, {
+        staffId: p.staffId || prev.staffId || `STF-${key.replace(/[^A-Z0-9]/g, '').slice(0, 12) || Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+        name: p.name.trim(),
+        staffCode: p.staffCode !== undefined && p.staffCode !== '' ? String(p.staffCode).trim() : (prev.staffCode || ''),
+        zone: p.zone || prev.zone || 'WTGH1',
+      });
+    };
+    (baseList || []).forEach(addOne);
+    (incomingList || []).forEach(addOne);
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, 'ms'));
+  }
+
+  function saveSavedProfiles() {
+    try {
+      localStorage.setItem(SAVED_PROFILES_KEY, JSON.stringify(savedProfiles));
+    } catch (e) { /* ignore */ }
+    populateSavedProfileControls();
+  }
+
+  function upsertSavedProfile(profile, pushRemote = false) {
+    if (!profile || !String(profile.name || '').trim()) return;
+    savedProfiles = mergeSavedProfilesList(savedProfiles, [profile]);
+    saveSavedProfiles();
+    if (pushRemote && sheetConfig.url) {
+      sheetPost({
+        action: 'upsertStaffProfile',
+        profile: {
+          staffId: profile.staffId || '',
+          name: profile.name.trim(),
+          staffCode: profile.staffCode || '',
+          zone: profile.zone || 'WTGH1',
+        },
+      }, true, true);
+    }
+  }
+
+  function harvestKnownStaffNames() {
+    const found = [];
+    if (gpsProfile?.name) {
+      found.push({ staffId: gpsProfile.staffId, name: gpsProfile.name, staffCode: gpsProfile.staffCode || '', zone: gpsProfile.zone || 'WTGH1' });
+    }
+    (liveStaffList || []).forEach((s) => {
+      if (s?.name) found.push({ staffId: s.staffId, name: s.name, staffCode: '', zone: s.zone || 'WTGH1' });
+    });
+    (state.loggers || []).forEach((l) => {
+      (l.records || []).forEach((r) => {
+        if (r?.reportedBy) found.push({ name: r.reportedBy, zone: l.location?.name || 'WTGH1' });
+        if (r?.retrievalBy) found.push({ name: r.retrievalBy, zone: l.location?.name || 'WTGH1' });
+      });
+    });
+    if (found.length) {
+      savedProfiles = mergeSavedProfilesList(savedProfiles, found);
+      saveSavedProfiles();
+    } else {
+      populateSavedProfileControls();
+    }
+  }
+
+  function populateSavedProfileControls() {
+    const sel = document.getElementById('tpSavedProfileSelect');
+    if (sel) {
+      const curNameKey = String(document.getElementById('tpName')?.value || gpsProfile.name || '').trim().toUpperCase();
+      sel.innerHTML = '<option value="">— Daftar nama baharu —</option>' + savedProfiles.map((p) => {
+        const key = p.name.toUpperCase();
+        const label = `${p.name}${p.staffCode ? ` (${p.staffCode})` : ''}${p.zone ? ` · ${p.zone}` : ''}`;
+        return `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`;
+      }).join('');
+      if (curNameKey && savedProfiles.some((p) => p.name.toUpperCase() === curNameKey)) {
+        sel.value = curNameKey;
+      }
+    }
+
+    const dl = document.getElementById('tpNameSuggestions');
+    if (dl) {
+      dl.innerHTML = savedProfiles.map((p) => `<option value="${escapeHtml(p.name)}"></option>`).join('');
+    }
+
+    const repEl = document.getElementById('fReportedBy');
+    if (repEl) {
+      const prevVal = repEl.value;
+      const existingVals = new Set(Array.from(repEl.options).map((o) => o.value.toUpperCase()));
+      savedProfiles.forEach((p) => {
+        if (!existingVals.has(p.name.toUpperCase())) {
+          const opt = document.createElement('option');
+          opt.value = p.name;
+          opt.textContent = p.name;
+          repEl.appendChild(opt);
+          existingVals.add(p.name.toUpperCase());
+        }
+      });
+      if (prevVal) repEl.value = prevVal;
+    }
+  }
+
+  function enforceProfileGate() {
+    const locked = !isProfileSet();
+    const modal = document.getElementById('techProfileModal');
+    const closeBtn = document.getElementById('btnTechProfileClose');
+    const laterBtn = document.getElementById('btnTechProfileLater');
+    const subEl = document.getElementById('techProfileModalSub');
+    document.body.classList.toggle('profile-required', locked);
+    if (modal) modal.classList.toggle('profile-locked', locked);
+    if (closeBtn) closeBtn.hidden = locked;
+    if (laterBtn) laterBtn.hidden = locked;
+    if (subEl) {
+      subEl.textContent = locked
+        ? 'Wajib pilih atau daftar profil anda dahulu sebelum menggunakan aplikasi'
+        : 'Pilih profil tersimpan atau kemaskini butiran juruteknik';
+    }
+  }
+
   function saveGpsProfile() {
     try {
       localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(gpsProfile));
     } catch (e) { /* ignore */ }
     renderTechProfileButtons();
     renderHarizulNotifUi();
+    enforceProfileGate();
   }
 
   /* ==========================================
@@ -799,17 +940,25 @@
   }
 
   function openTechProfileModal(presetParams = {}) {
+    populateSavedProfileControls();
+    enforceProfileGate();
+    const selEl = document.getElementById('tpSavedProfileSelect');
     const nameEl = document.getElementById('tpName');
     const codeEl = document.getElementById('tpStaffCode');
     const zoneEl = document.getElementById('tpZone');
     const gpsEl = document.getElementById('tpEnableWorkGps');
-    if (nameEl) nameEl.value = presetParams.nama || gpsProfile.name || '';
+    const targetName = presetParams.nama || gpsProfile.name || '';
+    if (nameEl) nameEl.value = targetName;
     if (codeEl) codeEl.value = presetParams.kod || gpsProfile.staffCode || '';
     if (zoneEl) zoneEl.value = presetParams.zon || gpsProfile.zone || 'WTGH1';
     if (gpsEl) gpsEl.checked = gpsProfile.profileCompleted ? Boolean(gpsProfile.autoStart) : true;
+    if (selEl) {
+      const match = savedProfiles.find((p) => p.name.toUpperCase() === targetName.trim().toUpperCase());
+      selEl.value = match ? match.name.toUpperCase() : '';
+    }
     showModal('techProfileModal');
     if (!gpsProfile.name) {
-      setTimeout(() => nameEl?.focus(), 60);
+      setTimeout(() => (savedProfiles.length > 0 ? selEl?.focus() : nameEl?.focus()), 60);
     }
   }
 
@@ -821,19 +970,30 @@
     const enableWorkGps = Boolean(document.getElementById('tpEnableWorkGps')?.checked);
 
     if (!name) {
-      showToast('Sila masukkan Nama Penuh Juruteknik.', 'error');
+      showToast('Wajib pilih profil sedia ada atau masukkan Nama Penuh Juruteknik.', 'error');
       document.getElementById('tpName')?.focus();
       return;
     }
 
+    const existingMatch = savedProfiles.find((p) => p.name.toUpperCase() === name.toUpperCase());
     gpsProfile.name = name;
     gpsProfile.staffCode = staffCode;
     if (staffCode) {
       gpsProfile.staffId = staffCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24) || gpsProfile.staffId;
+    } else if (existingMatch?.staffId) {
+      gpsProfile.staffId = existingMatch.staffId;
+    } else {
+      gpsProfile.staffId = `STF-${name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     }
     gpsProfile.zone = zone;
     gpsProfile.autoStart = enableWorkGps;
     gpsProfile.profileCompleted = true;
+    upsertSavedProfile({
+      staffId: gpsProfile.staffId,
+      name: gpsProfile.name,
+      staffCode: gpsProfile.staffCode,
+      zone: gpsProfile.zone,
+    }, true);
     saveGpsProfile();
     if (isHarizulProfile()) {
       if (harizulSeenIds === null) checkNewRetrievalsForHarizul(state.loggers, true);
@@ -948,6 +1108,10 @@
       if (Array.isArray(data.liveStaff)) {
         liveStaffList = data.liveStaff;
       }
+      if (Array.isArray(data.staffProfiles) && data.staffProfiles.length > 0) {
+        savedProfiles = mergeSavedProfilesList(savedProfiles, data.staffProfiles);
+        saveSavedProfiles();
+      }
       if (data.workSchedule && Array.isArray(data.workSchedule.holidays)) {
         saveGpsHolidaysLocal(data.workSchedule.holidays);
       }
@@ -958,8 +1122,10 @@
         state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers };
         saveState();
         enrichLoggersFromGisDb();
+        harvestKnownStaffNames();
         renderAll();
       } else {
+        harvestKnownStaffNames();
         renderLiveGpsPanel();
       }
       setSheetSyncUi('connected', `Disambung${sheetConfig.sheetName ? ` (${sheetConfig.sheetName})` : ''} · Auto-hantar aktif · Segerak terakhir: ${formatDateTime(sheetConfig.lastSync)}`);
@@ -2070,6 +2236,10 @@
   }
 
   function hideModal(id) {
+    if (id === 'techProfileModal' && !isProfileSet()) {
+      showToast('Sila pilih atau masukkan profil juruteknik dahulu untuk meneruskan.', 'error');
+      return;
+    }
     const el = document.getElementById(id);
     if (!el) return;
     el.hidden = true;
@@ -4469,8 +4639,24 @@
     document.getElementById('btnTechProfileSidebar')?.addEventListener('click', () => openTechProfileModal());
     document.getElementById('btnTechProfileTop')?.addEventListener('click', () => openTechProfileModal());
     document.getElementById('techProfileForm')?.addEventListener('submit', handleTechProfileSubmit);
+    document.getElementById('tpSavedProfileSelect')?.addEventListener('change', (e) => {
+      const key = e.target.value;
+      const nameEl = document.getElementById('tpName');
+      const codeEl = document.getElementById('tpStaffCode');
+      const zoneEl = document.getElementById('tpZone');
+      if (!key) {
+        if (nameEl) { nameEl.value = ''; nameEl.focus(); }
+        if (codeEl) codeEl.value = '';
+        return;
+      }
+      const found = savedProfiles.find((p) => p.name.toUpperCase() === key);
+      if (found) {
+        if (nameEl) nameEl.value = found.name;
+        if (codeEl) codeEl.value = found.staffCode || '';
+        if (zoneEl && found.zone) zoneEl.value = found.zone;
+      }
+    });
     document.getElementById('btnTechProfileLater')?.addEventListener('click', () => {
-      try { sessionStorage.setItem('loggertrack_tp_dismissed', '1'); } catch (e) {}
       hideModal('techProfileModal');
     });
 
@@ -4842,9 +5028,11 @@
 
   populateDmaAutocomplete();
   enrichLoggersFromGisDb();
+  harvestKnownStaffNames();
   bindEvents();
   initBatteryMonitor();
   renderTechProfileButtons();
+  enforceProfileGate();
   if (isHarizulProfile() && harizulSeenIds === null) {
     checkNewRetrievalsForHarizul(state.loggers, true);
   }
@@ -4856,7 +5044,7 @@
   startBackgroundTimers();
   tryAutoStartLiveGps();
 
-  // Sokongan pautan terus ke Live GPS (?live=1) & pra-isi profil (?nama=...&zon=...&kod=...)
+  // Sokongan pautan terus ke Live GPS (?live=1) & wajib isi/pilih profil sebelum menggunakan aplikasi
   try {
     const params = new URLSearchParams(window.location.search);
     if (params.get('live') === '1') {
@@ -4866,8 +5054,7 @@
     const presetNama = (params.get('nama') || '').trim();
     const presetZon = (params.get('zon') || '').trim();
     const presetKod = (params.get('kod') || '').trim();
-    const dismissed = sessionStorage.getItem('loggertrack_tp_dismissed') === '1';
-    if (!gpsProfile.profileCompleted && !dismissed) {
+    if (!isProfileSet()) {
       openTechProfileModal({ nama: presetNama, zon: presetZon, kod: presetKod });
     }
   } catch (e) { /* ignore */ }

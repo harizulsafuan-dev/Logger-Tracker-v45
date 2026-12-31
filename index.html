@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46i" />
+  <link rel="stylesheet" href="styles.css?v=46j" />
 </head>
 <body>
   <div class="app-shell">
@@ -1124,18 +1124,28 @@
     </div>
   </div>
 
-  <!-- MODAL 6: PROFIL JURUTEKNIK (ONBOARDING SEKALI SAHAJA & TELUS) -->
+  <!-- MODAL 6: PROFIL JURUTEKNIK (WAJIB PILIH / DAFTAR SEKALI SAHAJA) -->
   <div class="modal-backdrop" id="techProfileModal" hidden aria-hidden="true">
     <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="techProfileModalTitle">
       <div class="modal-header">
         <div>
           <h2 class="modal-title" id="techProfileModalTitle">Profil Juruteknik</h2>
-          <p class="modal-subtitle">Daftar sekali sahaja untuk auto-isi borang &amp; operasi lapangan</p>
+          <p class="modal-subtitle" id="techProfileModalSub">Sila pilih atau daftar profil anda untuk menggunakan aplikasi</p>
         </div>
-        <button class="icon-btn" data-close-modal="techProfileModal" type="button" aria-label="Tutup">✕</button>
+        <button class="icon-btn" id="btnTechProfileClose" data-close-modal="techProfileModal" type="button" aria-label="Tutup">✕</button>
       </div>
 
       <form id="techProfileForm" class="modal-body" novalidate>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="tpSavedProfileSelect">Pilih Profil Tersimpan</label>
+          <select id="tpSavedProfileSelect">
+            <option value="">— Daftar nama baharu —</option>
+          </select>
+          <small class="form-hint">Pilih nama anda daripada senarai di atas, atau daftar nama baharu di bawah (disimpan automatik untuk kegunaan akan datang).</small>
+        </div>
+
+        <div class="section-divider" style="margin-bottom:10px;">Butiran Profil</div>
+
         <div class="form-group" style="margin-bottom:12px;">
           <label for="tpName">Nama Penuh Juruteknik <span class="req">*</span></label>
           <input type="text" id="tpName" placeholder="cth: Ahmad Faizal" autocomplete="name" list="tpNameSuggestions" required />
@@ -1175,8 +1185,8 @@
         </div>
 
         <div class="modal-footer" style="padding:14px 0 0;border-top:none;">
-          <button class="btn btn-ghost" id="btnTechProfileLater" type="button">Nanti Dahulu</button>
-          <button class="btn btn-primary" type="submit">Simpan Profil &amp; Mula</button>
+          <button class="btn btn-ghost" id="btnTechProfileLater" type="button">Batal</button>
+          <button class="btn btn-primary" type="submit">Simpan &amp; Masuk Aplikasi</button>
         </div>
       </form>
     </div>
@@ -1220,7 +1230,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46i"></script>
-  <script src="app.js?v=46i"></script>
+  <script src="dma-coordinates.js?v=46j"></script>
+  <script src="app.js?v=46j"></script>
 </body>
 </html>

@@ -2202,3 +2202,14 @@ body.is-admin .role-pill-top {
   color: var(--text-muted);
   margin-top: 2px;
 }
+
+/* Locked Mandatory Profile Gate */
+.modal-backdrop.profile-locked {
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+body.profile-required .app-shell {
+  pointer-events: none;
+  user-select: none;
+}

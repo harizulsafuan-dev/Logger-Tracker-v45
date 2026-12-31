@@ -29,6 +29,7 @@ const SHEET_RECORDS = 'RekodPengambilanKerosakan';
 const SHEET_LIVE_GPS = 'LiveGPS';
 const SHEET_GPS_HISTORY = 'SejarahGPS';
 const SHEET_GPS_SETTINGS = 'TetapanGPS';
+const SHEET_STAFF_PROFILES = 'ProfilStaf';
 
 const LOGGER_HEADERS = [
   'DMA_ID',
@@ -114,6 +115,7 @@ const GPS_HISTORY_HEADERS = [
 ];
 
 const GPS_SETTINGS_HEADERS = ['Kunci', 'Nilai', 'Kemaskini_Terakhir'];
+const STAFF_PROFILE_HEADERS = ['Staff_ID', 'Nama_Staf', 'No_Staf', 'Zon_Wilayah', 'Kemaskini_Terakhir'];
 
 function jsonOutput(obj) {
   return ContentService
@@ -547,6 +549,19 @@ function getLiveStaffList(ss) {
     .filter((s) => !isNaN(s.lat) && !isNaN(s.lng));
 }
 
+function getStaffProfilesList(ss) {
+  const sh = ensureSheet(ss, SHEET_STAFF_PROFILES, STAFF_PROFILE_HEADERS);
+  return readRows(sh, STAFF_PROFILE_HEADERS)
+    .filter((r) => String(r.Nama_Staf || '').trim() !== '')
+    .map((r) => ({
+      staffId: r.Staff_ID,
+      name: r.Nama_Staf,
+      staffCode: r.No_Staf || '',
+      zone: r.Zon_Wilayah || 'WTGH1',
+      updatedAt: r.Kemaskini_Terakhir || '',
+    }));
+}
+
 function getGpsHistoryList(ss, staffIdFilter, dateFilter) {
   const shHist = ensureSheet(ss, SHEET_GPS_HISTORY, GPS_HISTORY_HEADERS);
   const rows = readRows(shHist, GPS_HISTORY_HEADERS);
@@ -615,6 +630,7 @@ function doGet(e) {
     updatedAt: new Date().toISOString(),
     loggers: loggers,
     liveStaff: getLiveStaffList(ss),
+    staffProfiles: getStaffProfilesList(ss),
     workSchedule: workSchedule,
   });
 }
@@ -783,6 +799,34 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
   if (action === 'cleanupGpsNow') {
     const res = bersihDataGpsLuput(ss);
     return { ok: true, action: 'cleanupGpsNow', result: res };
+  }
+
+  if (action === 'upsertStaffProfile' && body.profile && body.profile.name) {
+    const p = body.profile;
+    const sh = ensureSheet(ss, SHEET_STAFF_PROFILES, STAFF_PROFILE_HEADERS);
+    const keyId = String(p.staffId || p.name).trim();
+    const row = [
+      keyId,
+      String(p.name || '').trim(),
+      String(p.staffCode || '').trim(),
+      String(p.zone || 'WTGH1').trim(),
+      new Date().toISOString(),
+    ];
+    // Padan ikut Staff_ID atau Nama_Staf (supaya tiada duplikasi nama)
+    let idx = findRowIndexById(sh, keyId);
+    if (idx < 0 && sh.getLastRow() >= 2) {
+      const names = sh.getRange(2, 2, sh.getLastRow() - 1, 1).getValues();
+      const targetName = String(p.name || '').trim().toUpperCase();
+      for (let i = 0; i < names.length; i++) {
+        if (String(names[i][0] || '').trim().toUpperCase() === targetName) {
+          idx = i + 2;
+          break;
+        }
+      }
+    }
+    if (idx > 0) sh.getRange(idx, 1, 1, STAFF_PROFILE_HEADERS.length).setValues([row]);
+    else sh.appendRow(row);
+    return { ok: true, action: 'upsertStaffProfile', name: p.name };
   }
 
   return { ok: false, error: 'Tindakan (action) tidak dikenali: ' + action };
