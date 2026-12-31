@@ -1,4 +1,4 @@
-const CACHE_NAME = 'loggertrack-my-v46m';
+const CACHE_NAME = 'loggertrack-my-v46n';
 const ASSETS = ['./', './index.html', './styles.css', './dma-coordinates.js', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -32,5 +32,15 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      if (clients.length > 0) return clients[0].focus();
+      return self.clients.openWindow('./');
+    })
   );
 });
