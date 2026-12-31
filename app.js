@@ -523,22 +523,26 @@
         if (p && typeof p === 'object') {
           return {
             staffId: p.staffId || (`STF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`),
+            staffCode: String(p.staffCode || ''),
             name: String(p.name || ''),
             zone: String(p.zone || 'WTGH1'),
             targetDma: String(p.targetDma || ''),
             workStatus: String(p.workStatus || 'Dalam Perjalanan'),
             autoStart: Boolean(p.autoStart),
+            profileCompleted: Boolean(p.profileCompleted || p.name),
           };
         }
       }
     } catch (e) { /* ignore */ }
     const fresh = {
       staffId: `STF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+      staffCode: '',
       name: '',
       zone: 'WTGH1',
       targetDma: '',
       workStatus: 'Dalam Perjalanan',
       autoStart: false,
+      profileCompleted: false,
     };
     try { localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(fresh)); } catch (e) { /* ignore */ }
     return fresh;
@@ -548,6 +552,70 @@
     try {
       localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(gpsProfile));
     } catch (e) { /* ignore */ }
+    renderTechProfileButtons();
+  }
+
+  function renderTechProfileButtons() {
+    const sideLabel = document.getElementById('techProfileSidebarLabel');
+    const topLabel = document.getElementById('techProfileTopLabel');
+    const displayName = gpsProfile.name ? gpsProfile.name : 'Daftar Profil Staf';
+    const shortName = gpsProfile.name ? gpsProfile.name.split(' ')[0].slice(0, 12) : 'Profil';
+    if (sideLabel) sideLabel.textContent = gpsProfile.name ? `${displayName} (${gpsProfile.zone || '—'})` : 'Daftar Profil Staf';
+    if (topLabel) topLabel.textContent = shortName;
+  }
+
+  function openTechProfileModal(presetParams = {}) {
+    const nameEl = document.getElementById('tpName');
+    const codeEl = document.getElementById('tpStaffCode');
+    const zoneEl = document.getElementById('tpZone');
+    const gpsEl = document.getElementById('tpEnableWorkGps');
+    if (nameEl) nameEl.value = presetParams.nama || gpsProfile.name || '';
+    if (codeEl) codeEl.value = presetParams.kod || gpsProfile.staffCode || '';
+    if (zoneEl) zoneEl.value = presetParams.zon || gpsProfile.zone || 'WTGH1';
+    if (gpsEl) gpsEl.checked = gpsProfile.profileCompleted ? Boolean(gpsProfile.autoStart) : true;
+    showModal('techProfileModal');
+    if (!gpsProfile.name) {
+      setTimeout(() => nameEl?.focus(), 60);
+    }
+  }
+
+  function handleTechProfileSubmit(e) {
+    e.preventDefault();
+    const name = document.getElementById('tpName')?.value.trim() || '';
+    const staffCode = document.getElementById('tpStaffCode')?.value.trim() || '';
+    const zone = document.getElementById('tpZone')?.value || 'WTGH1';
+    const enableWorkGps = Boolean(document.getElementById('tpEnableWorkGps')?.checked);
+
+    if (!name) {
+      showToast('Sila masukkan Nama Penuh Juruteknik.', 'error');
+      document.getElementById('tpName')?.focus();
+      return;
+    }
+
+    gpsProfile.name = name;
+    gpsProfile.staffCode = staffCode;
+    if (staffCode) {
+      gpsProfile.staffId = staffCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24) || gpsProfile.staffId;
+    }
+    gpsProfile.zone = zone;
+    gpsProfile.autoStart = enableWorkGps;
+    gpsProfile.profileCompleted = true;
+    saveGpsProfile();
+    hideModal('techProfileModal');
+    renderLiveGpsPanel();
+
+    if (enableWorkGps) {
+      const sched = getMyWorkSchedule();
+      if (sched.active) {
+        startLiveGps(false);
+        showToast(`Profil ${name} disimpan — GPS waktu bekerja diaktifkan.`, 'success');
+      } else {
+        showToast(`Profil ${name} disimpan! GPS akan aktif automatik dalam waktu bekerja (8:30 pagi – 5:30 petang).`, 'success');
+      }
+    } else {
+      if (gpsActive) stopLiveGps('offline', true);
+      showToast(`Profil ${name} disimpan (GPS waktu bekerja tidak diaktifkan).`, 'success');
+    }
   }
 
   function loadGpsHolidays() {
@@ -3334,6 +3402,19 @@
       document.getElementById('fFaultDate').value = nowLocalInput();
       document.getElementById('fRecordStatus').value = 'diambil';
       document.getElementById('fSeverity').value = 'Tinggi';
+      // Auto-isi nama pegawai daripada Profil Juruteknik supaya tidak perlu taip berulang kali
+      if (gpsProfile.name) {
+        const repEl = document.getElementById('fReportedBy');
+        if (repEl) {
+          if (!Array.from(repEl.options).some((o) => o.value === gpsProfile.name)) {
+            const opt = document.createElement('option');
+            opt.value = gpsProfile.name;
+            opt.textContent = gpsProfile.name;
+            repEl.appendChild(opt);
+          }
+          repEl.value = gpsProfile.name;
+        }
+      }
       updateFaultLoggerLocationPreview(true);
     }
 
@@ -3897,6 +3978,13 @@
       }
     });
     document.getElementById('btnRetryQueueNow')?.addEventListener('click', () => flushPendingQueue(false));
+    document.getElementById('btnTechProfileSidebar')?.addEventListener('click', () => openTechProfileModal());
+    document.getElementById('btnTechProfileTop')?.addEventListener('click', () => openTechProfileModal());
+    document.getElementById('techProfileForm')?.addEventListener('submit', handleTechProfileSubmit);
+    document.getElementById('btnTechProfileLater')?.addEventListener('click', () => {
+      try { sessionStorage.setItem('loggertrack_tp_dismissed', '1'); } catch (e) {}
+      hideModal('techProfileModal');
+    });
 
     // Modal tabs & controls
     document.querySelectorAll('.modal-tab').forEach((tab, idx) => {
@@ -4217,6 +4305,7 @@
 
   bindEvents();
   initBatteryMonitor();
+  renderTechProfileButtons();
   applyRoleUi();
   renderAll();
   renderSheetConfigInputs();
@@ -4224,12 +4313,19 @@
   startBackgroundTimers();
   tryAutoStartLiveGps();
 
-  // Sokongan pautan terus ke Live GPS (?live=1)
+  // Sokongan pautan terus ke Live GPS (?live=1) & pra-isi profil (?nama=...&zon=...&kod=...)
   try {
     const params = new URLSearchParams(window.location.search);
     if (params.get('live') === '1') {
       mapViewMode = 'live';
       switchView('locations');
+    }
+    const presetNama = (params.get('nama') || '').trim();
+    const presetZon = (params.get('zon') || '').trim();
+    const presetKod = (params.get('kod') || '').trim();
+    const dismissed = sessionStorage.getItem('loggertrack_tp_dismissed') === '1';
+    if (!gpsProfile.profileCompleted && !dismissed) {
+      openTechProfileModal({ nama: presetNama, zon: presetZon, kod: presetKod });
     }
   } catch (e) { /* ignore */ }
 

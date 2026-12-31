@@ -2054,3 +2054,27 @@ body.is-admin .role-pill-top {
     padding: 9px 14px;
   }
 }
+
+/* Profil Juruteknik Onboarding Modal */
+.profile-btn-sidebar {
+  border-color: rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.7);
+}
+.tp-consent-box {
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  color: #1e3a8a;
+}
+.tp-consent-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.tp-consent-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1e40af;
+}

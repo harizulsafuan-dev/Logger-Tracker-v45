@@ -66,6 +66,10 @@
       </nav>
 
       <div class="sidebar-footer">
+        <button class="role-btn-sidebar profile-btn-sidebar" id="btnTechProfileSidebar" type="button" title="Kemaskini Profil Juruteknik">
+          <span class="role-icon" aria-hidden="true">👤</span>
+          <span class="role-text" id="techProfileSidebarLabel">Daftar Profil Staf</span>
+        </button>
         <button class="role-btn-sidebar" id="btnRoleSwitchSidebar" type="button" title="Tukar mod akses Juruteknik / Admin">
           <span class="role-icon" aria-hidden="true">🔒</span>
           <span class="role-text">Mod Juruteknik</span>
@@ -97,6 +101,10 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button class="btn btn-secondary role-pill-top" id="btnTechProfileTop" type="button" title="Profil Juruteknik">
+            <span class="role-icon" aria-hidden="true">👤</span>
+            <span class="hide-xs role-text" id="techProfileTopLabel">Profil</span>
+          </button>
           <button class="btn btn-secondary role-pill-top" id="btnRoleSwitchTop" type="button" title="Tukar mod akses Juruteknik / Admin">
             <span class="role-icon" aria-hidden="true">🔒</span>
             <span class="hide-xs role-text">Juruteknik</span>
@@ -1168,6 +1176,64 @@
           </form>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: PROFIL JURUTEKNIK (ONBOARDING SEKALI SAHAJA & TELUS) -->
+  <div class="modal-backdrop" id="techProfileModal" hidden aria-hidden="true">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="techProfileModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="techProfileModalTitle">Profil Juruteknik</h2>
+          <p class="modal-subtitle">Daftar sekali sahaja untuk auto-isi borang &amp; operasi lapangan</p>
+        </div>
+        <button class="icon-btn" data-close-modal="techProfileModal" type="button" aria-label="Tutup">✕</button>
+      </div>
+
+      <form id="techProfileForm" class="modal-body" novalidate>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="tpName">Nama Penuh Juruteknik <span class="req">*</span></label>
+          <input type="text" id="tpName" placeholder="cth: Ahmad Faizal" autocomplete="name" list="tpNameSuggestions" required />
+          <datalist id="tpNameSuggestions">
+            <option value="Syazwan Izzat"></option>
+            <option value="Harizul"></option>
+          </datalist>
+        </div>
+
+        <div class="form-grid" style="gap:10px;margin-bottom:12px;">
+          <div class="form-group">
+            <label for="tpStaffCode">No. Staf (Pilihan)</label>
+            <input type="text" id="tpStaffCode" placeholder="cth: STF-012" />
+          </div>
+          <div class="form-group">
+            <label for="tpZone">Wilayah / Zon Utama</label>
+            <select id="tpZone">
+              <option value="WTGH1">WTGH1</option>
+              <option value="WTGH2">WTGH2</option>
+              <option value="WTGH3">WTGH3</option>
+              <option value="W.Selatan">W.Selatan</option>
+              <option value="W.Utara">W.Utara</option>
+              <option value="Lain-lain">Lain-lain</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="tp-consent-box">
+          <div class="tp-consent-title">📍 Pemakluman Lokasi Waktu Kerja</div>
+          <p class="tp-consent-desc">
+            Aplikasi ini menggunakan lokasi GPS semasa waktu bekerja (<strong>Isnin–Jumaat, 8:30 pagi – 5:30 petang</strong>) bagi pengesahan tapak DMA, agihan tugas lapangan dan keselamatan juruteknik. GPS berhenti automatik jam 5:30 petang dan sejarah lokasi dipadam automatik selepas <strong>5 hari bekerja</strong>.
+          </p>
+          <label class="checkbox-label" style="margin-top:8px;">
+            <input type="checkbox" id="tpEnableWorkGps" checked />
+            <span>Saya maklum &amp; bersetuju aktifkan GPS waktu bekerja (8:30 pagi – 5:30 petang)</span>
+          </label>
+        </div>
+
+        <div class="modal-footer" style="padding:14px 0 0;border-top:none;">
+          <button class="btn btn-ghost" id="btnTechProfileLater" type="button">Nanti Dahulu</button>
+          <button class="btn btn-primary" type="submit">Simpan Profil &amp; Mula</button>
+        </div>
+      </form>
     </div>
   </div>
 
