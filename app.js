@@ -1325,10 +1325,20 @@
   }
 
   function populateDmaAutocomplete() {
+    const db = getGisDmaDb();
+    const ids = Object.keys(db).sort();
     const dl = document.getElementById('dmaCodeSuggestions');
-    if (!dl) return;
-    const ids = Object.keys(getGisDmaDb());
-    dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
+    if (dl) {
+      dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
+    }
+    const picker = document.getElementById('lGisDmaPicker');
+    if (picker) {
+      picker.innerHTML = `<option value="">— Pilih DMA daripada senarai GIS (${ids.length} DMA) —</option>` + ids.map((id) => {
+        const g = db[id];
+        const info = [g.type, g.make].filter(Boolean).join(' · ');
+        return `<option value="${escapeHtml(id)}">${escapeHtml(id)}${info ? ` — ${escapeHtml(info)}` : ''}</option>`;
+      }).join('');
+    }
   }
 
   function enrichLoggersFromGisDb() {
@@ -3859,14 +3869,52 @@
     if (formEl) formEl.scrollTop = 0;
   }
 
-  function populateLoggerSelect(selectedId) {
+  function populateLoggerSelect(selectedId, filterText = '') {
     const sel = document.getElementById('fLoggerId');
-    if (state.loggers.length === 0) {
-      sel.innerHTML = '<option value="">— Sila tambah data logger dahulu —</option>';
+    if (!sel) return;
+    const q = String(filterText || '').trim().toUpperCase();
+    const db = getGisDmaDb();
+    const gisIds = Object.keys(db).sort();
+    const regMap = new Map();
+    state.loggers.forEach((l) => regMap.set(normalizeDmaCode(l.id), l));
+
+    const filteredReg = state.loggers.filter((l) => {
+      if (!q) return true;
+      return `${l.id} ${l.category} ${l.location?.name || ''}`.toUpperCase().includes(q);
+    });
+    const filteredGis = gisIds.filter((id) => {
+      if (regMap.has(id)) return false;
+      if (!q) return true;
+      const g = db[id];
+      return `${id} ${g.type || ''} ${g.make || ''}`.toUpperCase().includes(q);
+    });
+
+    if (filteredReg.length === 0 && filteredGis.length === 0) {
+      sel.innerHTML = '<option value="">— Tiada DMA sepadan ditemui —</option>';
+      updateFaultLoggerLocationPreview(false);
       return;
     }
-    sel.innerHTML = state.loggers.map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.id)} — ${escapeHtml(l.category)} (${escapeHtml(l.location.name)})</option>`).join('');
-    if (selectedId && state.loggers.some((l) => l.id === selectedId)) sel.value = selectedId;
+
+    let html = '';
+    if (filteredReg.length > 0) {
+      html += `<optgroup label="Data Logger Berdaftar (${filteredReg.length})">` + filteredReg.map((l) =>
+        `<option value="${escapeHtml(l.id)}">${escapeHtml(l.id)} — ${escapeHtml(l.category)} (${escapeHtml(l.location.name)})</option>`
+      ).join('') + '</optgroup>';
+    }
+    if (filteredGis.length > 0) {
+      html += `<optgroup label="Senarai DMA GIS — LAP (${filteredGis.length} DMA)">` + filteredGis.map((id) => {
+        const g = db[id];
+        const meta = [g.type, g.make].filter(Boolean).join(' · ');
+        return `<option value="${escapeHtml(id)}">${escapeHtml(id)}${meta ? ` — ${escapeHtml(meta)}` : ' — DMA GIS'}</option>`;
+      }).join('') + '</optgroup>';
+    }
+    sel.innerHTML = html;
+
+    if (selectedId && Array.from(sel.options).some((o) => o.value === selectedId)) {
+      sel.value = selectedId;
+    } else if (sel.options.length > 0) {
+      sel.selectedIndex = 0;
+    }
     updateFaultLoggerLocationPreview(false);
   }
 
@@ -3875,7 +3923,24 @@
     const logger = state.loggers.find((l) => l.id === id);
     const hint = document.getElementById('fLoggerLocationPreview');
     if (!logger) {
-      hint.textContent = '';
+      const hit = lookupGisDma(id);
+      if (hit) {
+        const coordTxt = hit.lat && hit.lng ? `${hit.lat}, ${hit.lng}` : 'Tiada GPS dalam GIS';
+        hint.textContent = `📍 Rekod DMA GIS (${coordTxt}) · Automatik didaftarkan apabila disimpan`;
+        if (overwriteInputs || !document.getElementById('fLocationOverride').value) {
+          document.getElementById('fLocationOverride').value = gpsProfile.zone || 'WTGH1';
+          document.getElementById('fLat').value = hit.lat || '';
+          document.getElementById('fLng').value = hit.lng || '';
+          document.getElementById('fRetrievalLat').value = hit.lat || '';
+          document.getElementById('fRetrievalLng').value = hit.lng || '';
+        }
+        const dmaEl = document.getElementById('fDmaId');
+        if (dmaEl) dmaEl.value = hit.id;
+        const unitEl = document.getElementById('fLoggerUnitId');
+        if (unitEl && (overwriteInputs || !unitEl.value)) unitEl.value = hit.serial || '';
+      } else {
+        hint.textContent = '';
+      }
       return;
     }
     hint.textContent = `Wilayah berdaftar: ${logger.location.name}`;
@@ -3913,7 +3978,8 @@
   }
 
   function openFaultModal(presetLoggerId = null, recordId = null, initialTab = 0) {
-    if (state.loggers.length === 0) {
+    const hasGisDb = Object.keys(getGisDmaDb()).length > 0;
+    if (state.loggers.length === 0 && !hasGisDb) {
       showToast('Sila daftar sekurang-kurangnya satu data logger terlebih dahulu.', 'error');
       openLoggerModal();
       return;
@@ -3921,8 +3987,10 @@
 
     document.getElementById('faultForm').reset();
     document.getElementById('fRecordId').value = '';
+    const filterEl = document.getElementById('fLoggerSearchFilter');
+    if (filterEl) filterEl.value = '';
     pendingPhotos = { faultPhotos: [], repairPhotos: [] };
-    populateLoggerSelect(presetLoggerId);
+    populateLoggerSelect(presetLoggerId, '');
 
     const logger = state.loggers.find((l) => l.id === document.getElementById('fLoggerId').value);
     let existing = null;
@@ -4020,9 +4088,12 @@
   function handleFaultSubmit(e) {
     e.preventDefault();
     const loggerId = document.getElementById('fLoggerId').value;
-    const logger = state.loggers.find((l) => l.id === loggerId);
+    let logger = state.loggers.find((l) => l.id === loggerId);
+    if (!logger && lookupGisDma(loggerId)) {
+      logger = ensureLoggerFromGisDma(loggerId);
+    }
     if (!logger) {
-      showToast('Sila pilih data logger.', 'error');
+      showToast('Sila pilih DMA ID data logger.', 'error');
       return;
     }
 
@@ -4699,6 +4770,37 @@
 
     document.getElementById('fLoggerId').addEventListener('change', (e) => {
       openFaultModal(e.target.value, null, currentTabIndex);
+    });
+    document.getElementById('fLoggerSearchFilter')?.addEventListener('input', (e) => {
+      const prev = document.getElementById('fLoggerId')?.value || '';
+      populateLoggerSelect(prev, e.target.value);
+      updateFaultLoggerLocationPreview(true);
+      updateRetrievalMapPreview();
+    });
+    document.getElementById('lGisDmaPicker')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      const idEl = document.getElementById('lId');
+      if (idEl) idEl.value = val;
+      const hit = lookupGisDma(val);
+      if (hit) {
+        const latEl = document.getElementById('lLat');
+        const lngEl = document.getElementById('lLng');
+        const serEl = document.getElementById('lSerial');
+        const notesEl = document.getElementById('lAccessNotes');
+        if (latEl && hit.lat) latEl.value = hit.lat;
+        if (lngEl && hit.lng) lngEl.value = hit.lng;
+        if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
+        if (notesEl && !notesEl.value) {
+          const parts = [];
+          if (hit.type) parts.push(`Meter Point: ${hit.type}`);
+          if (hit.make) parts.push(`Meter: ${hit.make}`);
+          if (hit.pipe) parts.push(`Paip: ${hit.pipe}`);
+          if (hit.mdiam) parts.push(`Diam. Meter: ${hit.mdiam}`);
+          notesEl.value = parts.join(' · ');
+        }
+        showToast(`✓ DMA ${hit.id} & koordinat GIS auto-diisi.`, 'success');
+      }
     });
     ['fRetrievalLat', 'fRetrievalLng'].forEach((id) => {
       document.getElementById(id).addEventListener('change', updateRetrievalMapPreview);

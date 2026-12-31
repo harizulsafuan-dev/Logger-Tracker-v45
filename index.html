@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46j" />
+  <link rel="stylesheet" href="styles.css?v=46k" />
 </head>
 <body>
   <div class="app-shell">
@@ -713,6 +713,7 @@
           <div class="form-grid">
             <div class="form-group">
               <label for="fLoggerId">Pilih Data Logger (DMA ID) <span class="req">*</span></label>
+              <input type="search" id="fLoggerSearchFilter" placeholder="Tapis kod DMA (cth: AT001, IP288)..." style="margin-bottom:6px;font-size:12.5px;padding:6px 9px;" />
               <select id="fLoggerId" required></select>
               <small class="form-hint" id="fLoggerLocationPreview"></small>
             </div>
@@ -966,7 +967,10 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="lId">DMA ID <span class="req">*</span></label>
-            <input type="text" id="lId" list="dmaCodeSuggestions" placeholder="cth: AT001 / IP288" required />
+            <select id="lGisDmaPicker" style="margin-bottom:6px;font-size:12.5px;">
+              <option value="">— Pilih DMA daripada senarai GIS (803 DMA) —</option>
+            </select>
+            <input type="text" id="lId" list="dmaCodeSuggestions" placeholder="Atau taip kod DMA (cth: AT001 / IP288)" required />
           </div>
 
           <div class="form-group">
@@ -1230,7 +1234,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46j"></script>
-  <script src="app.js?v=46j"></script>
+  <script src="dma-coordinates.js?v=46k"></script>
+  <script src="app.js?v=46k"></script>
 </body>
 </html>
