@@ -1333,11 +1333,9 @@
     }
     const picker = document.getElementById('lGisDmaPicker');
     if (picker) {
-      picker.innerHTML = `<option value="">— Pilih DMA daripada senarai GIS (${ids.length} DMA) —</option>` + ids.map((id) => {
-        const g = db[id];
-        const info = [g.type, g.make].filter(Boolean).join(' · ');
-        return `<option value="${escapeHtml(id)}">${escapeHtml(id)}${info ? ` — ${escapeHtml(info)}` : ''}</option>`;
-      }).join('');
+      picker.innerHTML = `<option value="">— Pilih DMA daripada senarai GIS (${ids.length} DMA) —</option>` + ids.map((id) =>
+        `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`
+      ).join('');
     }
   }
 
@@ -1364,7 +1362,6 @@
     if (existing) return existing;
     const hit = lookupGisDma(code);
     const notesParts = [];
-    if (hit?.type) notesParts.push(`Meter Point: ${hit.type}`);
     if (hit?.make) notesParts.push(`Meter: ${hit.make}`);
     if (hit?.pipe) notesParts.push(`Paip: ${hit.pipe}`);
     if (hit?.mdiam) notesParts.push(`Diam. Meter: ${hit.mdiam}`);
@@ -1410,9 +1407,9 @@
         best = {
           logger: {
             id,
-            category: g.make || 'DMA Meter Point (GIS)',
+            category: g.make || 'DMA GIS',
             status: 'normal',
-            location: { name: g.type || 'LAP GIS', lat: g.lat, lng: g.lng },
+            location: { name: 'LAP GIS', lat: g.lat, lng: g.lng },
           },
           distanceM: d,
           isGisOnly: true,
@@ -2940,7 +2937,7 @@
           fillColor: isSel ? '#2563eb' : '#0ea5e9',
           fillOpacity: isSel ? 1 : 0.82,
         }).addTo(leafletGisLayer);
-        cm.bindTooltip(`${id}${g.type ? ` · ${g.type}` : ''}`, { direction: 'top', offset: [0, -6] });
+        cm.bindTooltip(id, { direction: 'top', offset: [0, -6] });
         cm.on('click', () => {
           selectedStaffId = null;
           selectedPinId = null;
@@ -3075,12 +3072,11 @@
             <span class="logger-code">${escapeHtml(g.id)}</span>
             <span class="badge badge-pembaikan"><span class="dot dot-gis-dma"></span>Rujukan GIS</span>
           </div>
-          <h3 style="margin:4px 0;">DMA Meter Point — ${escapeHtml(g.id)}</h3>
+          <h3 style="margin:4px 0;">DMA — ${escapeHtml(g.id)}</h3>
           <div class="meta-box">
             <div class="meta-label">KOORDINAT GPS (WGS84)</div>
             <div class="meta-val"><code>${escapeHtml(g.lat || '—')}, ${escapeHtml(g.lng || '—')}</code></div>
           </div>
-          ${g.type ? `<div class="meta-box"><div class="meta-label">JENIS METER POINT</div><div class="meta-val">${escapeHtml(g.type)}</div></div>` : ''}
           ${g.make ? `<div class="meta-box"><div class="meta-label">JENAMA METER</div><div class="meta-val">${escapeHtml(g.make)}${g.serial ? ` · <code>${escapeHtml(g.serial)}</code>` : ''}</div></div>` : ''}
           ${(g.pipe || g.mdiam) ? `<div class="meta-box"><div class="meta-label">SAIZ PAIP / METER</div><div class="meta-val">${escapeHtml([g.pipe ? `Paip ${g.pipe}` : '', g.mdiam ? `Meter ${g.mdiam}` : ''].filter(Boolean).join(' · '))}</div></div>` : ''}
           ${nearTech ? `<div class="meta-box"><div class="meta-label">JURUTEKNIK AKTIF TERDEKAT</div><div class="meta-val"><span class="nearest-tech-chip">🚐 ${escapeHtml(nearTech.staff.name)} (${formatDistanceM(nearTech.distanceM)})</span></div></div>` : ''}
@@ -3885,8 +3881,7 @@
     const filteredGis = gisIds.filter((id) => {
       if (regMap.has(id)) return false;
       if (!q) return true;
-      const g = db[id];
-      return `${id} ${g.type || ''} ${g.make || ''}`.toUpperCase().includes(q);
+      return id.toUpperCase().includes(q);
     });
 
     if (filteredReg.length === 0 && filteredGis.length === 0) {
@@ -3902,11 +3897,9 @@
       ).join('') + '</optgroup>';
     }
     if (filteredGis.length > 0) {
-      html += `<optgroup label="Senarai DMA GIS — LAP (${filteredGis.length} DMA)">` + filteredGis.map((id) => {
-        const g = db[id];
-        const meta = [g.type, g.make].filter(Boolean).join(' · ');
-        return `<option value="${escapeHtml(id)}">${escapeHtml(id)}${meta ? ` — ${escapeHtml(meta)}` : ' — DMA GIS'}</option>`;
-      }).join('') + '</optgroup>';
+      html += `<optgroup label="Senarai DMA GIS — LAP (${filteredGis.length} DMA)">` + filteredGis.map((id) =>
+        `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`
+      ).join('') + '</optgroup>';
     }
     sel.innerHTML = html;
 
@@ -4793,7 +4786,6 @@
         if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
         if (notesEl && !notesEl.value) {
           const parts = [];
-          if (hit.type) parts.push(`Meter Point: ${hit.type}`);
           if (hit.make) parts.push(`Meter: ${hit.make}`);
           if (hit.pipe) parts.push(`Paip: ${hit.pipe}`);
           if (hit.mdiam) parts.push(`Diam. Meter: ${hit.mdiam}`);
