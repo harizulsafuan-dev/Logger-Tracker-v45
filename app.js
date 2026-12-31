@@ -7,6 +7,9 @@
   const PENDING_QUEUE_KEY = 'loggertrack_my_pending_queue_v1';
   const GPS_PROFILE_KEY = 'loggertrack_my_gps_profile_v1';
   const GPS_HOLIDAYS_KEY = 'loggertrack_my_gps_holidays_v1';
+  const HARIZUL_SEEN_KEY = 'loggertrack_my_harizul_seen_recs_v1';
+  const HARIZUL_NOTIFS_KEY = 'loggertrack_my_harizul_notifs_v1';
+  const HARIZUL_POLL_MS = 30 * 1000;
   const ADMIN_SESSION_KEY = 'loggertrack_my_admin_session_v1';
   const ADMIN_PIN_KEY = 'loggertrack_my_admin_pin_v1';
   const DEFAULT_ADMIN_PIN = '1234';
@@ -355,6 +358,10 @@
   let gpsAdminPollTimer = null;
   let gpsScheduleTimer = null;
   let gpsQueueRetryTimer = null;
+  let harizulPollTimer = null;
+  let harizulSeenIds = loadHarizulSeenIds();
+  let harizulNotifs = loadHarizulNotifs();
+  let latestHarizulAlertLoggerId = null;
   let leafletMap = null;
   let leafletLayerGroup = null;
   let leafletGisLayer = null;
@@ -556,6 +563,229 @@
       localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(gpsProfile));
     } catch (e) { /* ignore */ }
     renderTechProfileButtons();
+    renderHarizulNotifUi();
+  }
+
+  /* ==========================================
+   * NOTIFIKASI PENGAMBILAN LOGGER (KHAS PROFIL HARIZUL SAHAJA)
+   * ========================================== */
+
+  function isHarizulProfile() {
+    return String(gpsProfile?.name || '').trim().toUpperCase() === 'HARIZUL';
+  }
+
+  function loadHarizulSeenIds() {
+    try {
+      const raw = localStorage.getItem(HARIZUL_SEEN_KEY);
+      const arr = raw ? JSON.parse(raw) : null;
+      return Array.isArray(arr) ? arr : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveHarizulSeenIds() {
+    try {
+      localStorage.setItem(HARIZUL_SEEN_KEY, JSON.stringify((harizulSeenIds || []).slice(-500)));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadHarizulNotifs() {
+    try {
+      const raw = localStorage.getItem(HARIZUL_NOTIFS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveHarizulNotifs() {
+    try {
+      localStorage.setItem(HARIZUL_NOTIFS_KEY, JSON.stringify(harizulNotifs.slice(0, 30)));
+    } catch (e) { /* ignore */ }
+  }
+
+  function collectRetrievedRecords(loggers) {
+    const out = [];
+    (loggers || []).forEach((l) => {
+      (l.records || []).forEach((rec) => {
+        if (rec && rec.id && rec.retrieved !== 'belum') {
+          out.push({ logger: l, rec });
+        }
+      });
+    });
+    return out;
+  }
+
+  function playHarizulChime() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const now = ctx.currentTime;
+      [880, 1174.66].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        gain.gain.setValueAtTime(0.12, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.26);
+      });
+    } catch (e) { /* optional audio */ }
+  }
+
+  function sendHarizulOsNotification(title, body, loggerId) {
+    if (!isHarizulProfile()) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.ready.then((reg) => {
+          reg.showNotification(title, {
+            body,
+            icon: './icon.svg',
+            badge: './icon.svg',
+            tag: `logger-retrieval-${loggerId}`,
+            renotify: true,
+          });
+        }).catch(() => {
+          new Notification(title, { body, icon: './icon.svg' });
+        });
+      } else {
+        const n = new Notification(title, { body, icon: './icon.svg' });
+        n.onclick = () => {
+          window.focus();
+          if (loggerId) openLoggerDetail(loggerId);
+        };
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function checkNewRetrievalsForHarizul(loggers, seedOnly = false) {
+    if (!isHarizulProfile()) return;
+    const retrieved = collectRetrievedRecords(loggers);
+
+    // Kali pertama profil HARIZUL diaktifkan: tandakan rekod sedia ada supaya hanya pengambilan BAHARU memicu notifikasi
+    if (harizulSeenIds === null || seedOnly) {
+      harizulSeenIds = retrieved.map((x) => x.rec.id);
+      saveHarizulSeenIds();
+      renderHarizulNotifUi();
+      return;
+    }
+
+    const seenSet = new Set(harizulSeenIds);
+    const newlyRetrieved = retrieved.filter((x) => !seenSet.has(x.rec.id));
+    if (newlyRetrieved.length === 0) return;
+
+    newlyRetrieved.forEach(({ logger, rec }) => {
+      harizulSeenIds.push(rec.id);
+      const item = {
+        id: rec.id,
+        loggerId: logger.id,
+        loggerType: rec.loggerType || logger.category || 'Data Logger',
+        zone: logger.location?.name || '',
+        by: rec.reportedBy || rec.retrievalBy || 'Juruteknik',
+        faultType: rec.faultType || 'Pengambilan Logger',
+        at: rec.retrievalDate || rec.createdAt || new Date().toISOString(),
+        notifiedAt: new Date().toISOString(),
+        unread: true,
+      };
+      harizulNotifs.unshift(item);
+
+      const title = `Data Logger Diambil — ${item.loggerId}`;
+      const body = `${item.loggerType} (${item.zone || 'Tapak'}) · Pegawai: ${item.by} · ${item.faultType}`;
+      sendHarizulOsNotification(title, body, item.loggerId);
+    });
+
+    saveHarizulSeenIds();
+    saveHarizulNotifs();
+    playHarizulChime();
+
+    const latest = newlyRetrieved[0];
+    latestHarizulAlertLoggerId = latest.logger.id;
+    const banner = document.getElementById('harizulAlertBanner');
+    const txt = document.getElementById('harizulAlertText');
+    if (banner && txt) {
+      const by = latest.rec.reportedBy || latest.rec.retrievalBy || 'Juruteknik';
+      const lType = latest.rec.loggerType || latest.logger.category || 'Data Logger';
+      txt.innerHTML = newlyRetrieved.length === 1
+        ? `<strong>${escapeHtml(latest.logger.id)}</strong> (${escapeHtml(lType)}) baru diambil oleh <strong>${escapeHtml(by)}</strong>.`
+        : `<strong>${newlyRetrieved.length} data logger</strong> baru diambil (terkini: <strong>${escapeHtml(latest.logger.id)}</strong> oleh ${escapeHtml(by)}).`;
+      banner.hidden = false;
+    }
+
+    showToast(`🔔 Data logger ${latest.logger.id} baru diambil!`, 'info');
+    renderHarizulNotifUi();
+  }
+
+  function renderHarizulNotifUi() {
+    const isH = isHarizulProfile();
+    const bellBtn = document.getElementById('btnHarizulNotif');
+    const badge = document.getElementById('harizulNotifBadge');
+    const banner = document.getElementById('harizulAlertBanner');
+    if (bellBtn) bellBtn.hidden = !isH;
+    if (!isH) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    const unreadCount = harizulNotifs.filter((n) => n.unread).length;
+    if (badge) {
+      badge.hidden = unreadCount === 0;
+      badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    }
+
+    const permStatus = document.getElementById('harizulPermStatus');
+    const permBtn = document.getElementById('btnEnableBrowserNotif');
+    if (permStatus && permBtn) {
+      if (typeof Notification === 'undefined') {
+        permStatus.textContent = 'Notifikasi peranti tidak disokong oleh browser ini (notifikasi dalam aplikasi tetap aktif).';
+        permBtn.hidden = true;
+      } else if (Notification.permission === 'granted') {
+        permStatus.textContent = '✅ Notifikasi peranti AKTIF untuk profil HARIZUL.';
+        permBtn.hidden = true;
+      } else if (Notification.permission === 'denied') {
+        permStatus.textContent = '⚠️ Notifikasi browser disekat — aktifkan dalam tetapan browser (notifikasi dalam aplikasi tetap berjalan).';
+        permBtn.hidden = true;
+      } else {
+        permStatus.textContent = 'Aktifkan notifikasi peranti supaya makluman muncul di skrin telefon/komputer anda.';
+        permBtn.hidden = false;
+      }
+    }
+
+    const listEl = document.getElementById('harizulNotifList');
+    if (listEl) {
+      if (harizulNotifs.length === 0) {
+        listEl.innerHTML = '<div class="empty-state"><strong>Tiada notifikasi baharu</strong><span>Notifikasi akan muncul di sini sebaik sahaja mana-mana juruteknik menyimpan rekod pengambilan data logger.</span></div>';
+      } else {
+        listEl.innerHTML = harizulNotifs.map((n) => `
+          <div class="harizul-notif-item ${n.unread ? 'is-unread' : ''}">
+            <div>
+              <div class="harizul-notif-title">📍 ${escapeHtml(n.loggerId)} · ${escapeHtml(n.loggerType)}</div>
+              <div class="harizul-notif-meta">
+                Pegawai: <strong>${escapeHtml(n.by)}</strong>${n.zone ? ` · Zon: ${escapeHtml(n.zone)}` : ''}<br/>
+                ${escapeHtml(n.faultType)} · ${escapeHtml(formatDateTime(n.at))}
+              </div>
+            </div>
+            <button class="btn btn-xs btn-secondary" data-harizul-open-logger="${escapeHtml(n.loggerId)}" type="button">Lihat</button>
+          </div>
+        `).join('');
+      }
+    }
+  }
+
+  function requestHarizulNotifPermission() {
+    if (!isHarizulProfile() || typeof Notification === 'undefined') return;
+    Notification.requestPermission().then((perm) => {
+      renderHarizulNotifUi();
+      if (perm === 'granted') {
+        showToast('✓ Notifikasi pengambilan logger diaktifkan untuk HARIZUL!', 'success');
+      }
+    }).catch(() => {});
   }
 
   function renderTechProfileButtons() {
@@ -604,6 +834,12 @@
     gpsProfile.autoStart = enableWorkGps;
     gpsProfile.profileCompleted = true;
     saveGpsProfile();
+    if (isHarizulProfile()) {
+      if (harizulSeenIds === null) checkNewRetrievalsForHarizul(state.loggers, true);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        requestHarizulNotifPermission();
+      }
+    }
     hideModal('techProfileModal');
     renderLiveGpsPanel();
 
@@ -717,8 +953,10 @@
 
       if (Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)) {
         normalizeLoggersDates(data.loggers);
+        checkNewRetrievalsForHarizul(data.loggers, false);
         state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers };
         saveState();
+        enrichLoggersFromGisDb();
         renderAll();
       } else {
         renderLiveGpsPanel();
@@ -1518,11 +1756,22 @@
       }
     }, 30 * 1000);
 
+    // 4. Semakan notifikasi pengambilan data logger setiap 30 saat (KHAS profil HARIZUL sahaja)
+    if (harizulPollTimer) clearInterval(harizulPollTimer);
+    harizulPollTimer = setInterval(() => {
+      if (!isHarizulProfile() || !sheetConfig.url || document.visibilityState !== 'visible') return;
+      if (pendingSyncQueue.length > 0) return;
+      sheetPull(true);
+    }, HARIZUL_POLL_MS);
+
     window.addEventListener('online', () => {
       if (pendingSyncQueue.length > 0) flushPendingQueue(false);
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && gpsActive) requestGpsWakeLock();
+      if (document.visibilityState === 'visible') {
+        if (gpsActive) requestGpsWakeLock();
+        if (isHarizulProfile() && sheetConfig.url) sheetPull(true);
+      }
     });
   }
 
@@ -3700,6 +3949,7 @@
     }
     syncLoggerStatus(logger);
     saveState();
+    checkNewRetrievalsForHarizul(state.loggers, false);
     autoPushSheet({
       action: 'upsertRecord',
       dmaId: logger.id,
@@ -4223,6 +4473,36 @@
       hideModal('techProfileModal');
     });
 
+    // HARIZUL-Only Notification Controls
+    document.getElementById('btnHarizulNotif')?.addEventListener('click', () => {
+      if (!isHarizulProfile()) return;
+      renderHarizulNotifUi();
+      showModal('harizulNotifModal');
+    });
+    document.getElementById('btnEnableBrowserNotif')?.addEventListener('click', requestHarizulNotifPermission);
+    document.getElementById('btnHarizulCheckNow')?.addEventListener('click', async () => {
+      if (!isHarizulProfile()) return;
+      await sheetPull(true);
+      renderHarizulNotifUi();
+      showToast('Semakan rekod pengambilan selesai.', 'success');
+    });
+    document.getElementById('btnHarizulMarkRead')?.addEventListener('click', () => {
+      harizulNotifs.forEach((n) => { n.unread = false; });
+      saveHarizulNotifs();
+      const banner = document.getElementById('harizulAlertBanner');
+      if (banner) banner.hidden = true;
+      renderHarizulNotifUi();
+    });
+    document.getElementById('btnHarizulAlertView')?.addEventListener('click', () => {
+      const banner = document.getElementById('harizulAlertBanner');
+      if (banner) banner.hidden = true;
+      if (latestHarizulAlertLoggerId) openLoggerDetail(latestHarizulAlertLoggerId);
+    });
+    document.getElementById('btnHarizulAlertDismiss')?.addEventListener('click', () => {
+      const banner = document.getElementById('harizulAlertBanner');
+      if (banner) banner.hidden = true;
+    });
+
     // Modal tabs & controls
     document.querySelectorAll('.modal-tab').forEach((tab, idx) => {
       tab.addEventListener('click', () => setFaultModalTab(idx));
@@ -4424,6 +4704,17 @@
         return;
       }
 
+      const hOpen = e.target.closest('[data-harizul-open-logger]');
+      if (hOpen) {
+        const lid = hOpen.dataset.harizulOpenLogger;
+        harizulNotifs.forEach((n) => { if (n.loggerId === lid) n.unread = false; });
+        saveHarizulNotifs();
+        renderHarizulNotifUi();
+        hideModal('harizulNotifModal');
+        openLoggerDetail(lid);
+        return;
+      }
+
       const viewBtn = e.target.closest('[data-view-logger]');
       if (viewBtn) {
         openLoggerDetail(viewBtn.dataset.viewLogger);
@@ -4553,6 +4844,10 @@
   bindEvents();
   initBatteryMonitor();
   renderTechProfileButtons();
+  if (isHarizulProfile() && harizulSeenIds === null) {
+    checkNewRetrievalsForHarizul(state.loggers, true);
+  }
+  renderHarizulNotifUi();
   applyRoleUi();
   renderAll();
   renderSheetConfigInputs();

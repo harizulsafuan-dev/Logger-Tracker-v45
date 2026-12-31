@@ -101,6 +101,10 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button class="btn btn-secondary notif-bell-btn" id="btnHarizulNotif" type="button" hidden title="Notifikasi Pengambilan Logger (HARIZUL)">
+            <span aria-hidden="true">🔔</span>
+            <span class="notif-badge" id="harizulNotifBadge" hidden>0</span>
+          </button>
           <button class="btn btn-secondary role-pill-top" id="btnTechProfileTop" type="button" title="Profil Juruteknik">
             <span class="role-icon" aria-hidden="true">👤</span>
             <span class="hide-xs role-text" id="techProfileTopLabel">Profil</span>
@@ -119,6 +123,18 @@
           </button>
         </div>
       </header>
+
+      <!-- HARIZUL-Only Logger Retrieval Alert Banner -->
+      <div class="harizul-alert-banner no-print" id="harizulAlertBanner" hidden>
+        <div class="harizul-alert-text">
+          <span class="chip chip-harizul">🔔 Logger Diambil</span>
+          <span id="harizulAlertText">Rekod pengambilan data logger baharu diterima.</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-xs btn-primary" id="btnHarizulAlertView" type="button">Lihat Rekod</button>
+          <button class="btn btn-xs btn-ghost" id="btnHarizulAlertDismiss" type="button" aria-label="Tutup">✕</button>
+        </div>
+      </div>
 
       <!-- Live GPS Global Status Strip (Transparent & Working-Hours Enforced) -->
       <div class="live-gps-bar no-print" id="liveGpsGlobalBar" hidden>
@@ -1162,6 +1178,30 @@
           <button class="btn btn-primary" type="submit">Simpan Profil &amp; Mula</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL 7: NOTIFIKASI PENGAMBILAN LOGGER (KHAS PROFIL HARIZUL SAHAJA) -->
+  <div class="modal-backdrop" id="harizulNotifModal" hidden aria-hidden="true">
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="harizulNotifModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="harizulNotifModalTitle">🔔 Notifikasi Pengambilan Logger</h2>
+          <p class="modal-subtitle">Eksklusif untuk profil <strong>HARIZUL</strong> · Semakan automatik setiap 30 saat</p>
+        </div>
+        <button class="icon-btn" data-close-modal="harizulNotifModal" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="harizul-perm-row" id="harizulPermRow">
+          <span id="harizulPermStatus" style="font-size:12.5px;color:var(--text-muted);">Status notifikasi peranti: Menyemak...</span>
+          <button class="btn btn-xs btn-primary" id="btnEnableBrowserNotif" type="button" hidden>🔔 Aktifkan Notifikasi Peranti</button>
+        </div>
+        <div class="btn-row" style="justify-content:space-between;margin-bottom:10px;">
+          <button class="btn btn-xs btn-secondary" id="btnHarizulCheckNow" type="button">↻ Semak Rekod Baharu</button>
+          <button class="btn btn-xs btn-ghost" id="btnHarizulMarkRead" type="button">✓ Tanda Semua Dibaca</button>
+        </div>
+        <div id="harizulNotifList" class="harizul-notif-list"></div>
+      </div>
     </div>
   </div>
 
