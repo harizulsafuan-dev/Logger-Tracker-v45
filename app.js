@@ -329,6 +329,8 @@
   let faultFilter = 'active';
   let selectedPinId = null;
   let selectedStaffId = null;
+  let selectedGisDmaId = null;
+  let showGisDmaLayer = true;
   let mapViewMode = 'live';
   let currentTabIndex = 0;
   let pendingPhotos = { faultPhotos: [], repairPhotos: [] };
@@ -355,6 +357,7 @@
   let gpsQueueRetryTimer = null;
   let leafletMap = null;
   let leafletLayerGroup = null;
+  let leafletGisLayer = null;
   let leafletHistoryLayer = null;
   let leafletFittedOnce = false;
 
@@ -893,12 +896,112 @@
     return (Date.now() - ts) <= GPS_ONLINE_STALE_MS;
   }
 
+  function normalizeDmaCode(raw) {
+    return String(raw || '').trim()
+      .toUpperCase()
+      .replace(/-MP(?=\d|$)/i, '-')
+      .replace(/-$/, '')
+      .replace(/\s+MP$/i, '')
+      .trim();
+  }
+
+  function getGisDmaDb() {
+    return (typeof window !== 'undefined' && window.DMA_COORDINATES_DB && typeof window.DMA_COORDINATES_DB === 'object')
+      ? window.DMA_COORDINATES_DB
+      : {};
+  }
+
+  function lookupGisDma(rawCode) {
+    const code = normalizeDmaCode(rawCode);
+    if (!code) return null;
+    const db = getGisDmaDb();
+    if (db[code]) return { id: code, ...db[code] };
+    return null;
+  }
+
+  function populateDmaAutocomplete() {
+    const dl = document.getElementById('dmaCodeSuggestions');
+    if (!dl) return;
+    const ids = Object.keys(getGisDmaDb());
+    dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
+  }
+
+  function enrichLoggersFromGisDb() {
+    let updated = false;
+    state.loggers.forEach((l) => {
+      if (!l || !l.id) return;
+      if (!l.location) l.location = { name: 'WTGH1', lat: '', lng: '', accessNotes: '' };
+      if (!l.location.lat || !l.location.lng) {
+        const hit = lookupGisDma(l.id);
+        if (hit && hit.lat && hit.lng) {
+          l.location.lat = hit.lat;
+          l.location.lng = hit.lng;
+          updated = true;
+        }
+      }
+    });
+    if (updated) saveState();
+  }
+
+  function ensureLoggerFromGisDma(dmaId) {
+    const code = normalizeDmaCode(dmaId);
+    let existing = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
+    if (existing) return existing;
+    const hit = lookupGisDma(code);
+    const notesParts = [];
+    if (hit?.type) notesParts.push(`Meter Point: ${hit.type}`);
+    if (hit?.make) notesParts.push(`Meter: ${hit.make}`);
+    if (hit?.pipe) notesParts.push(`Paip: ${hit.pipe}`);
+    if (hit?.mdiam) notesParts.push(`Diam. Meter: ${hit.mdiam}`);
+    const created = {
+      id: code,
+      name: `Xilog+ — ${code}`,
+      category: 'Xilog+',
+      serialNo: hit?.serial || '',
+      status: 'normal',
+      location: {
+        name: gpsProfile.zone || 'WTGH1',
+        lat: hit?.lat || '',
+        lng: hit?.lng || '',
+        accessNotes: notesParts.join(' · '),
+      },
+      lastUpdated: nowLocalInput(),
+      records: [],
+    };
+    state.isDemo = false;
+    state.loggers.unshift(created);
+    saveState();
+    autoPushSheet({ action: 'upsertLogger', logger: stripPhotosForSheet(created) });
+    return created;
+  }
+
   function findNearestDma(lat, lng) {
     let best = null;
+    const seen = new Set();
     state.loggers.forEach((l) => {
       const d = haversineMeters(lat, lng, l.location?.lat, l.location?.lng);
+      seen.add(normalizeDmaCode(l.id));
       if (d !== null && (!best || d < best.distanceM)) {
-        best = { logger: l, distanceM: d };
+        best = { logger: l, distanceM: d, isGisOnly: false };
+      }
+    });
+    const db = getGisDmaDb();
+    Object.keys(db).forEach((id) => {
+      if (seen.has(id)) return;
+      const g = db[id];
+      if (!g.lat || !g.lng) return;
+      const d = haversineMeters(lat, lng, g.lat, g.lng);
+      if (d !== null && (!best || d < best.distanceM)) {
+        best = {
+          logger: {
+            id,
+            category: g.make || 'DMA Meter Point (GIS)',
+            status: 'normal',
+            location: { name: g.type || 'LAP GIS', lat: g.lat, lng: g.lng },
+          },
+          distanceM: d,
+          isGisOnly: true,
+        };
       }
     });
     return best;
@@ -2355,6 +2458,7 @@
       try { leafletMap.remove(); } catch (e) { /* ignore */ }
       leafletMap = null;
       leafletLayerGroup = null;
+      leafletGisLayer = null;
       leafletHistoryLayer = null;
       leafletFittedOnce = false;
     }
@@ -2371,22 +2475,52 @@
       destroyLeafletMap();
       mapWrap.innerHTML = '<div id="leafletLiveMap" class="leaflet-live-map"></div>';
       container = document.getElementById('leafletLiveMap');
-      leafletMap = window.L.map(container, { zoomControl: true }).setView([3.139, 101.6869], 11);
+      leafletMap = window.L.map(container, { zoomControl: true, preferCanvas: true }).setView([4.5975, 101.0901], 9);
       window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap',
       }).addTo(leafletMap);
+      leafletGisLayer = window.L.layerGroup().addTo(leafletMap);
       leafletLayerGroup = window.L.layerGroup().addTo(leafletMap);
       leafletHistoryLayer = window.L.layerGroup().addTo(leafletMap);
       leafletFittedOnce = false;
     } else {
+      leafletGisLayer.clearLayers();
       leafletLayerGroup.clearLayers();
       leafletHistoryLayer.clearLayers();
     }
 
     const boundsPts = [];
+    const registeredCodes = new Set(withCoords.map((x) => normalizeDmaCode(x.logger.id)));
 
-    // 1. Plot semua stesen Data Logger (DMA)
+    // 0. Plot 795 Rujukan DMA GIS (Canvas ultra-pantas)
+    if (showGisDmaLayer) {
+      const db = getGisDmaDb();
+      Object.keys(db).forEach((id) => {
+        if (registeredCodes.has(id)) return;
+        const g = db[id];
+        const lat = parseFloat(g.lat);
+        const lng = parseFloat(g.lng);
+        if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+        const isSel = selectedGisDmaId === id;
+        const cm = window.L.circleMarker([lat, lng], {
+          radius: isSel ? 8 : 4.5,
+          color: '#ffffff',
+          weight: isSel ? 2.5 : 1,
+          fillColor: isSel ? '#2563eb' : '#0ea5e9',
+          fillOpacity: isSel ? 1 : 0.82,
+        }).addTo(leafletGisLayer);
+        cm.bindTooltip(`${id}${g.type ? ` · ${g.type}` : ''}`, { direction: 'top', offset: [0, -6] });
+        cm.on('click', () => {
+          selectedStaffId = null;
+          selectedPinId = null;
+          selectedGisDmaId = id;
+          renderSelectedPinPanel();
+        });
+      });
+    }
+
+    // 1. Plot semua stesen Data Logger (DMA) berdaftar
     withCoords.forEach(({ logger, lat, lng }) => {
       const disp = loggerDisplayStatus(logger);
       const color = STATUS_META[disp]?.color || '#059669';
@@ -2396,10 +2530,11 @@
         iconSize: [24, 24],
         iconAnchor: [12, 12],
       });
-      const marker = window.L.marker([lat, lng], { icon }).addTo(leafletLayerGroup);
+      const marker = window.L.marker([lat, lng], { icon, zIndexOffset: 200 }).addTo(leafletLayerGroup);
       marker.bindTooltip(`${logger.id} · ${STATUS_META[disp]?.short || logger.status}`, { direction: 'top', offset: [0, -10] });
       marker.on('click', () => {
         selectedStaffId = null;
+        selectedGisDmaId = null;
         selectedPinId = logger.id;
         renderSelectedPinPanel();
       });
@@ -2420,6 +2555,7 @@
       const marker = window.L.marker([s.lat, s.lng], { icon, zIndexOffset: 500 }).addTo(leafletLayerGroup);
       marker.bindTooltip(`${s.name} (${online ? 'Online' : 'Offline'}) · ${s.workStatus || ''}`, { direction: 'top', offset: [0, -10] });
       marker.on('click', () => {
+        selectedGisDmaId = null;
         selectedStaffId = s.staffId;
         renderSelectedPinPanel();
       });
@@ -2497,6 +2633,39 @@
       selectedStaffId = null;
     }
 
+    if (!selectedStaffId && selectedGisDmaId) {
+      const g = lookupGisDma(selectedGisDmaId);
+      if (g) {
+        if (heading) heading.textContent = 'Rujukan DMA GIS Dipilih';
+        const gUrl = mapsUrl(g.lat, g.lng, g.id);
+        const wazeUrl = g.lat && g.lng ? `https://waze.com/ul?ll=${encodeURIComponent(`${g.lat},${g.lng}`)}&navigate=yes` : '';
+        const nearTech = findNearestOnlineStaff(g.lat, g.lng);
+        panel.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span class="logger-code">${escapeHtml(g.id)}</span>
+            <span class="badge badge-pembaikan"><span class="dot dot-gis-dma"></span>Rujukan GIS</span>
+          </div>
+          <h3 style="margin:4px 0;">DMA Meter Point — ${escapeHtml(g.id)}</h3>
+          <div class="meta-box">
+            <div class="meta-label">KOORDINAT GPS (WGS84)</div>
+            <div class="meta-val"><code>${escapeHtml(g.lat || '—')}, ${escapeHtml(g.lng || '—')}</code></div>
+          </div>
+          ${g.type ? `<div class="meta-box"><div class="meta-label">JENIS METER POINT</div><div class="meta-val">${escapeHtml(g.type)}</div></div>` : ''}
+          ${g.make ? `<div class="meta-box"><div class="meta-label">JENAMA METER</div><div class="meta-val">${escapeHtml(g.make)}${g.serial ? ` · <code>${escapeHtml(g.serial)}</code>` : ''}</div></div>` : ''}
+          ${(g.pipe || g.mdiam) ? `<div class="meta-box"><div class="meta-label">SAIZ PAIP / METER</div><div class="meta-val">${escapeHtml([g.pipe ? `Paip ${g.pipe}` : '', g.mdiam ? `Meter ${g.mdiam}` : ''].filter(Boolean).join(' · '))}</div></div>` : ''}
+          ${nearTech ? `<div class="meta-box"><div class="meta-label">JURUTEKNIK AKTIF TERDEKAT</div><div class="meta-val"><span class="nearest-tech-chip">🚐 ${escapeHtml(nearTech.staff.name)} (${formatDistanceM(nearTech.distanceM)})</span></div></div>` : ''}
+          <div class="btn-row">
+            <button class="btn btn-sm btn-danger" data-gis-quick-fault="${escapeHtml(g.id)}" type="button">+ Rekod Pengambilan</button>
+            ${gUrl ? `<a class="btn btn-sm btn-primary" href="${gUrl}" target="_blank" rel="noopener">Google Maps ↗</a>` : ''}
+            ${wazeUrl ? `<a class="btn btn-sm btn-secondary" href="${wazeUrl}" target="_blank" rel="noopener">Waze ↗</a>` : ''}
+            ${g.lat && g.lng ? `<button class="btn btn-sm btn-secondary" data-copy-coords="${escapeHtml(`${g.lat}, ${g.lng}`)}" type="button">Salin GPS</button>` : ''}
+          </div>
+        `;
+        return;
+      }
+      selectedGisDmaId = null;
+    }
+
     if (heading) heading.textContent = 'Stesen DMA Dipilih';
     const sel = state.loggers.find((l) => l.id === selectedPinId);
     if (!sel) {
@@ -2547,7 +2716,8 @@
     const visibleStaff = getVisibleLiveStaff();
 
     const mapWrap = document.getElementById('coordMapWrap');
-    if (withCoords.length === 0 && visibleStaff.length === 0) {
+    const hasGisDb = Object.keys(getGisDmaDb()).length > 0;
+    if (withCoords.length === 0 && visibleStaff.length === 0 && !hasGisDb) {
       destroyLeafletMap();
       mapWrap.innerHTML = `<div class="empty-state" style="padding-top:120px;"><strong>Tiada lokasi direkodkan</strong><span>Tambah lokasi pada DMA ID atau aktifkan Live GPS untuk paparan peta.</span></div>`;
       selectedPinId = null;
@@ -3970,12 +4140,75 @@
     });
     document.getElementById('btnGeofenceQuickRecord')?.addEventListener('click', () => {
       if (!gpsNearbyDma?.logger) return;
-      openFaultModal(gpsNearbyDma.logger.id, null, 0);
+      const targetLogger = gpsNearbyDma.isGisOnly
+        ? ensureLoggerFromGisDma(gpsNearbyDma.logger.id)
+        : gpsNearbyDma.logger;
+      openFaultModal(targetLogger.id, null, 0);
       if (gpsLastCoords) {
         document.getElementById('fRetrievalLat').value = gpsLastCoords.lat.toFixed(6);
         document.getElementById('fRetrievalLng').value = gpsLastCoords.lng.toFixed(6);
         updateRetrievalMapPreview();
       }
+    });
+    document.getElementById('chkShowGisDma')?.addEventListener('change', (e) => {
+      showGisDmaLayer = e.target.checked;
+      renderLocations();
+    });
+    const jumpToGisDma = () => {
+      const raw = document.getElementById('gisDmaJumpInput')?.value || '';
+      const code = normalizeDmaCode(raw);
+      if (!code) return;
+      const reg = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
+      const gis = lookupGisDma(code);
+      if (!reg && !gis) {
+        showToast(`Kod DMA "${raw.trim()}" tidak ditemui dalam senarai GIS.`, 'error');
+        return;
+      }
+      mapViewMode = 'live';
+      selectedStaffId = null;
+      if (reg && reg.location.lat && reg.location.lng) {
+        selectedPinId = reg.id;
+        selectedGisDmaId = null;
+        renderLocations();
+        if (leafletMap) leafletMap.setView([parseFloat(reg.location.lat), parseFloat(reg.location.lng)], 17);
+      } else if (gis && gis.lat && gis.lng) {
+        selectedPinId = null;
+        selectedGisDmaId = gis.id;
+        showGisDmaLayer = true;
+        const chk = document.getElementById('chkShowGisDma');
+        if (chk) chk.checked = true;
+        renderLocations();
+        if (leafletMap) leafletMap.setView([parseFloat(gis.lat), parseFloat(gis.lng)], 17);
+      } else {
+        showToast(`Kod DMA "${code}" dijumpai tetapi tiada koordinat GPS dalam GIS.`, 'info');
+      }
+    };
+    document.getElementById('btnGisDmaJump')?.addEventListener('click', jumpToGisDma);
+    document.getElementById('gisDmaJumpInput')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); jumpToGisDma(); }
+    });
+    // Auto-isi koordinat GPS apabila juruteknik menaip/memilih DMA ID pada Borang Tambah Logger & Pengambilan
+    const autoFillLoggerGisCoords = () => {
+      const val = document.getElementById('lId')?.value || '';
+      const hit = lookupGisDma(val);
+      if (!hit || !hit.lat || !hit.lng) return;
+      const latEl = document.getElementById('lLat');
+      const lngEl = document.getElementById('lLng');
+      if (latEl && lngEl) {
+        latEl.value = hit.lat;
+        lngEl.value = hit.lng;
+        showToast(`✓ Koordinat GIS auto-diisi untuk ${hit.id}`, 'success');
+      }
+    };
+    document.getElementById('lId')?.addEventListener('change', autoFillLoggerGisCoords);
+    document.getElementById('fDmaId')?.addEventListener('change', () => {
+      const val = document.getElementById('fDmaId')?.value || '';
+      const hit = lookupGisDma(val);
+      if (!hit || !hit.lat || !hit.lng) return;
+      document.getElementById('fRetrievalLat').value = hit.lat;
+      document.getElementById('fRetrievalLng').value = hit.lng;
+      updateRetrievalMapPreview();
+      showToast(`✓ Koordinat GIS auto-diisi untuk ${hit.id}`, 'success');
     });
     document.getElementById('btnRetryQueueNow')?.addEventListener('click', () => flushPendingQueue(false));
     document.getElementById('btnTechProfileSidebar')?.addEventListener('click', () => openTechProfileModal());
@@ -4167,6 +4400,7 @@
 
       const staffSel = e.target.closest('[data-select-staff-pin]');
       if (staffSel) {
+        selectedGisDmaId = null;
         selectedStaffId = staffSel.dataset.selectStaffPin;
         renderSelectedPinPanel();
         if (mapViewMode === 'live' && leafletMap) {
@@ -4176,6 +4410,13 @@
           }
         }
         document.getElementById('coordMapWrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      const gisQuick = e.target.closest('[data-gis-quick-fault]');
+      if (gisQuick) {
+        const logger = ensureLoggerFromGisDma(gisQuick.dataset.gisQuickFault);
+        openFaultModal(logger.id, null, 0);
         return;
       }
 
@@ -4303,6 +4544,8 @@
     });
   }
 
+  populateDmaAutocomplete();
+  enrichLoggersFromGisDb();
   bindEvents();
   initBatteryMonitor();
   renderTechProfileButtons();

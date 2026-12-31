@@ -2078,3 +2078,35 @@ body.is-admin .role-pill-top {
   line-height: 1.5;
   color: #1e40af;
 }
+
+/* GIS DMA Reference Toolbar & Legend */
+.dot-gis-dma {
+  background: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.25);
+}
+.gis-map-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 11px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.gis-jump-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 210px;
+  max-width: 340px;
+}
+.gis-jump-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}

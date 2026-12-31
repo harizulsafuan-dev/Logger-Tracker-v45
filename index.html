@@ -490,7 +490,18 @@
                     <span><i class="dot dot-ok"></i> Normal / Pantau</span>
                     <span><i class="dot dot-selesai"></i> Siap Baiki</span>
                     <span><i class="dot dot-live-staff"></i> Staf Live GPS</span>
+                    <span><i class="dot dot-gis-dma"></i> Rujukan DMA GIS</span>
                   </div>
+                </div>
+              </div>
+              <div class="gis-map-toolbar no-print">
+                <label class="checkbox-label" style="font-size:12.5px;">
+                  <input type="checkbox" id="chkShowGisDma" checked />
+                  <span>Papar 795 Rujukan DMA GIS (LAP)</span>
+                </label>
+                <div class="gis-jump-box">
+                  <input type="search" id="gisDmaJumpInput" list="dmaCodeSuggestions" placeholder="Cari &amp; fokus DMA (cth: AT001, IP288)..." />
+                  <button class="btn btn-xs btn-primary" id="btnGisDmaJump" type="button">Fokus Peta</button>
                 </div>
               </div>
               <div id="coordMapWrap" class="coord-map-wrap"></div>
@@ -800,7 +811,7 @@
 
             <div class="form-group">
               <label for="fDmaId">DMA ID</label>
-              <input type="text" id="fDmaId" placeholder="cth: DMA-014 / DMA-PJ01" />
+              <input type="text" id="fDmaId" list="dmaCodeSuggestions" placeholder="cth: AT001 / IP288" />
             </div>
 
             <div class="form-group">
@@ -1021,7 +1032,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="lId">DMA ID <span class="req">*</span></label>
-            <input type="text" id="lId" placeholder="cth: DMA-PJ09" required />
+            <input type="text" id="lId" list="dmaCodeSuggestions" placeholder="cth: AT001 / IP288" required />
           </div>
 
           <div class="form-group">
@@ -1244,10 +1255,14 @@
     <p id="lightboxCaption"></p>
   </div>
 
+  <!-- DMA GIS Autocomplete List (803 Sitecodes without MP) -->
+  <datalist id="dmaCodeSuggestions"></datalist>
+
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="dma-coordinates.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
