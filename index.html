@@ -339,139 +339,6 @@
 
         <!-- VIEW 4: LOCATIONS & MAP -->
         <section class="view" id="view-locations">
-          <!-- Live GPS Control & Schedule Panel -->
-          <div class="card live-gps-card no-print" style="margin-bottom: 16px;">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title">Profile</h2>
-                <p class="card-desc">Waktu aktif: <strong>Isnin–Jumaat, 8:30 pagi – 5:30 petang (MYT)</strong> · Auto-padam sejarah selepas <strong>5 hari bekerja</strong> · Penapis pintar 60s (&gt;30m)</p>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span class="badge badge-normal" id="gpsScheduleBadge"><span class="dot dot-ok"></span>Menyemak waktu kerja...</span>
-                <span class="badge badge-pembaikan" id="gpsLiveOnlineCount" hidden>0 Staf Aktif</span>
-              </div>
-            </div>
-
-            <div class="live-gps-grid">
-              <!-- Staff Sender Controls -->
-              <div class="live-gps-box">
-                <div class="live-gps-box-title">Kongsi Lokasi Telefon Ini</div>
-                <div class="form-grid" style="gap:10px;">
-                  <div class="form-group">
-                    <label for="gpsStaffName">Nama Staf / Juruteknik</label>
-                    <input type="text" id="gpsStaffName" placeholder="cth: Ahmad Faizal" autocomplete="name" />
-                  </div>
-                  <div class="form-group">
-                    <label for="gpsStaffZone">Wilayah / Zon</label>
-                    <select id="gpsStaffZone">
-                      <option value="WTGH1">WTGH1</option>
-                      <option value="WTGH2">WTGH2</option>
-                      <option value="WTGH3">WTGH3</option>
-                      <option value="W.Selatan">W.Selatan</option>
-                      <option value="W.Utara">W.Utara</option>
-                      <option value="Lain-lain">Lain-lain</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label for="gpsTargetDma">DMA Sasaran (Pilihan)</label>
-                    <select id="gpsTargetDma">
-                      <option value="">— Tiada sasaran khusus —</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label for="gpsWorkStatus">Status Kerja Semasa</label>
-                    <select id="gpsWorkStatus">
-                      <option value="Dalam Perjalanan">🚗 Dalam Perjalanan</option>
-                      <option value="Di Tapak">📍 Di Tapak DMA</option>
-                      <option value="Selesai Tugasan">✅ Selesai Tugasan</option>
-                      <option value="Rehat">☕ Rehat</option>
-                    </select>
-                  </div>
-                </div>
-
-                <label class="checkbox-label" style="margin-top:10px;">
-                  <input type="checkbox" id="gpsAutoStartCheck" />
-                  <span>Auto-aktifkan GPS apabila aplikasi dibuka dalam waktu bekerja (8:30–17:30, selepas kebenaran lokasi browser sekali sahaja)</span>
-                </label>
-
-                <div class="btn-row" style="margin-top:12px;">
-                  <button class="btn btn-primary btn-sm" id="btnStartLiveGps" type="button">▶ Mula Kongsi GPS</button>
-                  <button class="btn btn-danger btn-sm" id="btnStopLiveGps" type="button" hidden>⏹ Henti Kongsi</button>
-                  <button class="btn btn-secondary btn-sm" id="btnForceGpsPing" type="button" hidden>📍 Kemaskini Sekarang</button>
-                </div>
-
-                <div class="gps-self-telemetry" id="gpsSelfTelemetry">
-                  Status GPS: Tidak aktif. Tekan <strong>Mula Kongsi GPS</strong> dalam waktu bekerja (8:30 pagi – 5:30 petang).
-                </div>
-              </div>
-
-              <!-- Admin Team Monitor & 5-Workday History / Technician Privacy Panel -->
-              <div class="live-gps-box">
-                <div id="gpsAdminMonitorBox" hidden>
-                  <div class="live-gps-box-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span>🛡️ Pantauan Pasukan &amp; Sejarah 5 Hari (Admin)</span>
-                    <button class="btn btn-xs btn-secondary" id="btnRefreshLiveGps" type="button">↻ Segar Semula</button>
-                  </div>
-
-                  <div class="form-grid" style="gap:10px;">
-                    <div class="form-group">
-                      <label for="gpsZoneFilter">Tapis Zon di Peta</label>
-                      <select id="gpsZoneFilter">
-                        <option value="all">Semua Wilayah / Zon</option>
-                        <option value="WTGH1">WTGH1</option>
-                        <option value="WTGH2">WTGH2</option>
-                        <option value="WTGH3">WTGH3</option>
-                        <option value="W.Selatan">W.Selatan</option>
-                        <option value="W.Utara">W.Utara</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="gpsHistoryStaffSelect">Sejarah Laluan Staf (5 Hari Bekerja)</label>
-                      <select id="gpsHistoryStaffSelect">
-                        <option value="">— Pilih staf —</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="gpsHistoryDateSelect">Tarikh (5 Hari Bekerja Terkini)</label>
-                      <input type="date" id="gpsHistoryDateSelect" />
-                    </div>
-                    <div class="form-group" style="justify-content:flex-end;">
-                      <div class="btn-row">
-                        <button class="btn btn-sm btn-primary" id="btnLoadGpsHistory" type="button">🗺️ Papar Laluan</button>
-                        <button class="btn btn-sm btn-ghost" id="btnClearGpsHistory" type="button" hidden>✕ Tutup Laluan</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="gps-history-meta" id="gpsHistoryMeta">Data sejarah GPS dipadam secara automatik selepas 5 hari bekerja.</div>
-
-                  <details class="sheet-guide" style="margin-top:10px;">
-                    <summary>Tetapan Cuti Umum &amp; Pembersihan Data 5 Hari (Admin)</summary>
-                    <div style="margin-top:8px;">
-                      <label for="gpsHolidaysInput" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Tarikh Cuti Umum Malaysia (format YYYY-MM-DD, pisah dengan koma)</label>
-                      <input type="text" id="gpsHolidaysInput" placeholder="cth: 2026-01-01, 2026-02-01, 2026-08-31" style="width:100%;" />
-                      <div class="btn-row" style="margin-top:8px;">
-                        <button class="btn btn-xs btn-primary" id="btnSaveGpsHolidays" type="button">Simpan Cuti Umum</button>
-                        <button class="btn btn-xs btn-secondary" id="btnCleanupGpsNow" type="button">🗑 Bersih Data &gt; 5 Hari Sekarang</button>
-                      </div>
-                    </div>
-                  </details>
-                </div>
-
-                <div id="gpsTechPrivacyBox">
-                  <div class="live-gps-box-title">🔒 Privasi &amp; Ketelusan Lokasi (Mod Juruteknik)</div>
-                  <div class="callout callout-amber" style="margin-top:6px;">
-                    <strong>Mod Juruteknik:</strong> Peta hanya memaparkan <strong>lokasi anda sendiri</strong> dan semua stesen Data Logger (DMA). Lokasi rakan sekerja lain hanya boleh dilihat dalam <strong>Mod Admin</strong>.
-                  </div>
-                  <ul class="gps-policy-list">
-                    <li><strong>Had Waktu Kerja:</strong> Isnin–Jumaat, 8:30 pagi – 5:30 petang sahaja (berhenti automatik jam 5:30 petang).</li>
-                    <li><strong>Auto-Padam 5 Hari Bekerja:</strong> Semua sejarah GPS lebih 5 hari bekerja dipadam secara automatik dari Google Sheets.</li>
-                    <li><strong>Geofence Tapak DMA:</strong> Auto-kesan apabila anda tiba dalam jarak 100m dari mana-mana stesen DMA.</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <div class="dashboard-grid locations-layout">
             <div class="card card-span-2">
               <div class="card-header">
@@ -518,15 +385,65 @@
             </div>
           </div>
 
-          <!-- Admin Live Staff List -->
+          <!-- Admin Live Staff List & 5-Workday History (Admin Only) -->
           <div class="card no-print" id="liveStaffListCard" style="margin-top: 16px;" hidden>
             <div class="card-header">
               <div>
-                <h2 class="card-title">Senarai Staf Live GPS (Pantauan Admin)</h2>
-                <p class="card-desc">Status terkini hingga 20 staf lapangan · klik mana-mana staf untuk fokus pada peta</p>
+                <h2 class="card-title">🛡️ Pantauan Staf Live GPS &amp; Sejarah 5 Hari (Admin)</h2>
+                <p class="card-desc">Status terkini hingga 20 staf lapangan (8:30 pagi – 5:30 petang MYT) · klik mana-mana staf untuk fokus pada peta</p>
               </div>
-              <span class="badge badge-normal" id="liveStaffListCount">0 direkod</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-normal" id="gpsScheduleBadge"><span class="dot dot-ok"></span>Menyemak waktu kerja...</span>
+                <span class="badge badge-normal" id="liveStaffListCount">0 direkod</span>
+                <button class="btn btn-xs btn-secondary" id="btnRefreshLiveGps" type="button">↻ Segar Semula</button>
+              </div>
             </div>
+
+            <div id="gpsAdminMonitorBox" class="live-gps-box" style="margin-bottom: 14px;">
+              <div class="form-grid" style="gap:10px;">
+                <div class="form-group">
+                  <label for="gpsZoneFilter">Tapis Zon di Peta</label>
+                  <select id="gpsZoneFilter">
+                    <option value="all">Semua Wilayah / Zon</option>
+                    <option value="WTGH1">WTGH1</option>
+                    <option value="WTGH2">WTGH2</option>
+                    <option value="WTGH3">WTGH3</option>
+                    <option value="W.Selatan">W.Selatan</option>
+                    <option value="W.Utara">W.Utara</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="gpsHistoryStaffSelect">Sejarah Laluan Staf (5 Hari Bekerja)</label>
+                  <select id="gpsHistoryStaffSelect">
+                    <option value="">— Pilih staf —</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="gpsHistoryDateSelect">Tarikh (5 Hari Bekerja Terkini)</label>
+                  <input type="date" id="gpsHistoryDateSelect" />
+                </div>
+                <div class="form-group" style="justify-content:flex-end;">
+                  <div class="btn-row">
+                    <button class="btn btn-sm btn-primary" id="btnLoadGpsHistory" type="button">🗺️ Papar Laluan</button>
+                    <button class="btn btn-sm btn-ghost" id="btnClearGpsHistory" type="button" hidden>✕ Tutup Laluan</button>
+                  </div>
+                </div>
+              </div>
+              <div class="gps-history-meta" id="gpsHistoryMeta">Data sejarah GPS dipadam secara automatik selepas 5 hari bekerja.</div>
+
+              <details class="sheet-guide" style="margin-top:10px;">
+                <summary>Tetapan Cuti Umum &amp; Pembersihan Data 5 Hari (Admin)</summary>
+                <div style="margin-top:8px;">
+                  <label for="gpsHolidaysInput" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Tarikh Cuti Umum Malaysia (format YYYY-MM-DD, pisah dengan koma)</label>
+                  <input type="text" id="gpsHolidaysInput" placeholder="cth: 2026-01-01, 2026-02-01, 2026-08-31" style="width:100%;" />
+                  <div class="btn-row" style="margin-top:8px;">
+                    <button class="btn btn-xs btn-primary" id="btnSaveGpsHolidays" type="button">Simpan Cuti Umum</button>
+                    <button class="btn btn-xs btn-secondary" id="btnCleanupGpsNow" type="button">🗑 Bersih Data &gt; 5 Hari Sekarang</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+
             <div id="liveStaffListGrid" class="live-staff-grid"></div>
           </div>
 
