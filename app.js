@@ -571,7 +571,8 @@
    * ========================================== */
 
   function isHarizulProfile() {
-    return String(gpsProfile?.name || '').trim().toUpperCase() === 'HARIZUL';
+    const nm = String(gpsProfile?.name || '').trim().toUpperCase();
+    return nm === 'HARIZUL' || /\bHARIZUL\b/.test(nm);
   }
 
   function loadHarizulSeenIds() {

@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=46i" />
 </head>
 <body>
   <div class="app-shell">
@@ -103,6 +103,7 @@
         <div class="topbar-actions">
           <button class="btn btn-secondary notif-bell-btn" id="btnHarizulNotif" type="button" hidden title="Notifikasi Pengambilan Logger (HARIZUL)">
             <span aria-hidden="true">🔔</span>
+            <span class="hide-xs">Notifikasi</span>
             <span class="notif-badge" id="harizulNotifBadge" hidden>0</span>
           </button>
           <button class="btn btn-secondary role-pill-top" id="btnTechProfileTop" type="button" title="Profil Juruteknik">
@@ -1219,7 +1220,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js"></script>
-  <script src="app.js"></script>
+  <script src="dma-coordinates.js?v=46i"></script>
+  <script src="app.js?v=46i"></script>
 </body>
 </html>
