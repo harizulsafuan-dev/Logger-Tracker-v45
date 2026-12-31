@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46l" />
+  <link rel="stylesheet" href="styles.css?v=46m" />
 </head>
 <body>
   <div class="app-shell">
@@ -712,9 +712,13 @@
 
           <div class="form-grid">
             <div class="form-group">
-              <label for="fLoggerId">Pilih Data Logger (DMA ID) <span class="req">*</span></label>
-              <input type="search" id="fLoggerSearchFilter" placeholder="Tapis kod DMA (cth: AT001, IP288)..." style="margin-bottom:6px;font-size:12.5px;padding:6px 9px;" />
-              <select id="fLoggerId" required></select>
+              <label for="fLoggerComboInput">Pilih / Taip DMA ID <span class="req">*</span></label>
+              <div class="dma-combo-wrap" id="fLoggerComboWrap">
+                <input type="text" id="fLoggerComboInput" autocomplete="off" placeholder="Pilih atau taip kod DMA (cth: AT001, IP288)..." required />
+                <button class="dma-combo-toggle" id="fLoggerComboToggle" type="button" tabindex="-1" aria-label="Buka senarai DMA">▾</button>
+                <div class="dma-combo-menu" id="fLoggerComboMenu" hidden></div>
+              </div>
+              <input type="hidden" id="fLoggerId" />
               <small class="form-hint" id="fLoggerLocationPreview"></small>
             </div>
 
@@ -967,10 +971,11 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="lId">DMA ID <span class="req">*</span></label>
-            <select id="lGisDmaPicker" style="margin-bottom:6px;font-size:12.5px;">
-              <option value="">— Pilih DMA daripada senarai GIS (803 DMA) —</option>
-            </select>
-            <input type="text" id="lId" list="dmaCodeSuggestions" placeholder="Atau taip kod DMA (cth: AT001 / IP288)" required />
+            <div class="dma-combo-wrap" id="lIdComboWrap">
+              <input type="text" id="lId" autocomplete="off" placeholder="Pilih atau taip kod DMA (cth: AT001, IP288)..." required />
+              <button class="dma-combo-toggle" id="lIdComboToggle" type="button" tabindex="-1" aria-label="Buka senarai DMA">▾</button>
+              <div class="dma-combo-menu" id="lIdComboMenu" hidden></div>
+            </div>
           </div>
 
           <div class="form-group">
@@ -1234,7 +1239,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46l"></script>
-  <script src="app.js?v=46l"></script>
+  <script src="dma-coordinates.js?v=46m"></script>
+  <script src="app.js?v=46m"></script>
 </body>
 </html>

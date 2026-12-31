@@ -1331,12 +1331,115 @@
     if (dl) {
       dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
     }
-    const picker = document.getElementById('lGisDmaPicker');
-    if (picker) {
-      picker.innerHTML = `<option value="">— Pilih DMA daripada senarai GIS (${ids.length} DMA) —</option>` + ids.map((id) =>
-        `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`
-      ).join('');
+  }
+
+  function renderDmaComboMenu(menuId, queryText, opts = {}) {
+    const menu = document.getElementById(menuId);
+    if (!menu) return [];
+    const q = String(queryText || '').trim().toUpperCase();
+    const db = getGisDmaDb();
+    const gisIds = Object.keys(db).sort();
+    const includeReg = opts.includeRegistered !== false;
+    const selectedId = String(opts.selectedValue || '').trim();
+    const regMap = new Map();
+    if (includeReg) {
+      state.loggers.forEach((l) => regMap.set(normalizeDmaCode(l.id), l));
     }
+
+    const filteredReg = includeReg
+      ? state.loggers.filter((l) => !q || `${l.id} ${l.category} ${l.location?.name || ''}`.toUpperCase().includes(q))
+      : [];
+    const filteredGis = gisIds.filter((id) => {
+      if (includeReg && regMap.has(id)) return false;
+      if (!q) return true;
+      return id.toUpperCase().includes(q);
+    });
+
+    const MAX_GIS_SHOW = 120;
+    const shownGis = filteredGis.slice(0, MAX_GIS_SHOW);
+    let html = '';
+
+    if (filteredReg.length > 0) {
+      html += `<div class="dma-combo-group">Data Logger Berdaftar (${filteredReg.length})</div>`;
+      html += filteredReg.map((l) => `
+        <button type="button" class="dma-combo-opt ${l.id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(l.id)}">
+          <span>${escapeHtml(l.id)}</span>
+          <span class="dma-combo-opt-sub">${escapeHtml(l.category)} · ${escapeHtml(l.location.name)}</span>
+        </button>
+      `).join('');
+    }
+
+    if (shownGis.length > 0) {
+      html += `<div class="dma-combo-group">Senarai DMA GIS (${filteredGis.length} DMA)</div>`;
+      html += shownGis.map((id) => `
+        <button type="button" class="dma-combo-opt ${id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(id)}">
+          <span>${escapeHtml(id)}</span>
+        </button>
+      `).join('');
+      if (filteredGis.length > MAX_GIS_SHOW) {
+        html += `<div class="dma-combo-empty">Taip kod DMA untuk menapis baki ${filteredGis.length - MAX_GIS_SHOW} DMA lagi...</div>`;
+      }
+    }
+
+    if (!html) {
+      html = '<div class="dma-combo-empty">Tiada kod DMA sepadan ditemui.</div>';
+    }
+    menu.innerHTML = html;
+    return [...filteredReg.map((l) => l.id), ...shownGis];
+  }
+
+  function bindDmaCombobox({ inputId, toggleId, menuId, includeRegistered, onPick }) {
+    const input = document.getElementById(inputId);
+    const toggle = document.getElementById(toggleId);
+    const menu = document.getElementById(menuId);
+    if (!input || !menu) return;
+
+    const openMenu = (filterStr) => {
+      if (input.disabled) return;
+      renderDmaComboMenu(menuId, filterStr, { includeRegistered, selectedValue: input.value });
+      menu.hidden = false;
+    };
+    const closeMenu = () => { menu.hidden = true; };
+
+    input.addEventListener('focus', () => openMenu(''));
+    input.addEventListener('click', () => openMenu(''));
+    input.addEventListener('input', () => openMenu(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu();
+      } else if (e.key === 'Enter' && !menu.hidden) {
+        const firstOpt = menu.querySelector('.dma-combo-opt');
+        if (firstOpt) {
+          e.preventDefault();
+          const val = firstOpt.dataset.comboVal;
+          input.value = val;
+          closeMenu();
+          onPick(val);
+        }
+      }
+    });
+    toggle?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (input.disabled) return;
+      if (menu.hidden) {
+        input.focus();
+        openMenu('');
+      } else {
+        closeMenu();
+      }
+    });
+    menu.addEventListener('mousedown', (e) => {
+      const opt = e.target.closest('.dma-combo-opt');
+      if (!opt) return;
+      e.preventDefault();
+      const val = opt.dataset.comboVal;
+      input.value = val;
+      closeMenu();
+      onPick(val);
+    });
+    input.addEventListener('blur', () => {
+      setTimeout(closeMenu, 140);
+    });
   }
 
   function enrichLoggersFromGisDb() {
@@ -3865,49 +3968,21 @@
     if (formEl) formEl.scrollTop = 0;
   }
 
-  function populateLoggerSelect(selectedId, filterText = '') {
-    const sel = document.getElementById('fLoggerId');
-    if (!sel) return;
-    const q = String(filterText || '').trim().toUpperCase();
-    const db = getGisDmaDb();
-    const gisIds = Object.keys(db).sort();
-    const regMap = new Map();
-    state.loggers.forEach((l) => regMap.set(normalizeDmaCode(l.id), l));
+  function populateLoggerSelect(selectedId) {
+    const hiddenEl = document.getElementById('fLoggerId');
+    const comboInput = document.getElementById('fLoggerComboInput');
+    if (!hiddenEl || !comboInput) return;
 
-    const filteredReg = state.loggers.filter((l) => {
-      if (!q) return true;
-      return `${l.id} ${l.category} ${l.location?.name || ''}`.toUpperCase().includes(q);
-    });
-    const filteredGis = gisIds.filter((id) => {
-      if (regMap.has(id)) return false;
-      if (!q) return true;
-      return id.toUpperCase().includes(q);
-    });
-
-    if (filteredReg.length === 0 && filteredGis.length === 0) {
-      sel.innerHTML = '<option value="">— Tiada DMA sepadan ditemui —</option>';
-      updateFaultLoggerLocationPreview(false);
-      return;
+    let chosen = String(selectedId || '').trim();
+    if (!chosen) {
+      if (state.loggers.length > 0) chosen = state.loggers[0].id;
+      else {
+        const gisIds = Object.keys(getGisDmaDb()).sort();
+        chosen = gisIds[0] || '';
+      }
     }
-
-    let html = '';
-    if (filteredReg.length > 0) {
-      html += `<optgroup label="Data Logger Berdaftar (${filteredReg.length})">` + filteredReg.map((l) =>
-        `<option value="${escapeHtml(l.id)}">${escapeHtml(l.id)} — ${escapeHtml(l.category)} (${escapeHtml(l.location.name)})</option>`
-      ).join('') + '</optgroup>';
-    }
-    if (filteredGis.length > 0) {
-      html += `<optgroup label="Senarai DMA GIS — LAP (${filteredGis.length} DMA)">` + filteredGis.map((id) =>
-        `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`
-      ).join('') + '</optgroup>';
-    }
-    sel.innerHTML = html;
-
-    if (selectedId && Array.from(sel.options).some((o) => o.value === selectedId)) {
-      sel.value = selectedId;
-    } else if (sel.options.length > 0) {
-      sel.selectedIndex = 0;
-    }
+    hiddenEl.value = chosen;
+    comboInput.value = chosen;
     updateFaultLoggerLocationPreview(false);
   }
 
@@ -3980,10 +4055,10 @@
 
     document.getElementById('faultForm').reset();
     document.getElementById('fRecordId').value = '';
-    const filterEl = document.getElementById('fLoggerSearchFilter');
-    if (filterEl) filterEl.value = '';
+    const comboMenu = document.getElementById('fLoggerComboMenu');
+    if (comboMenu) comboMenu.hidden = true;
     pendingPhotos = { faultPhotos: [], repairPhotos: [] };
-    populateLoggerSelect(presetLoggerId, '');
+    populateLoggerSelect(presetLoggerId);
 
     const logger = state.loggers.find((l) => l.id === document.getElementById('fLoggerId').value);
     let existing = null;
@@ -3996,7 +4071,8 @@
     if (existing) {
       document.getElementById('faultModalTitle').textContent = `Kemaskini Rekod Kerosakan — ${logger.id}`;
       document.getElementById('fRecordId').value = existing.id;
-      document.getElementById('fLoggerId').disabled = Boolean(recordId);
+      const comboIn = document.getElementById('fLoggerComboInput');
+      if (comboIn) comboIn.disabled = Boolean(recordId);
       document.getElementById('fRecordStatus').value = existing.status || 'rosak';
       document.getElementById('fSeverity').value = existing.severity || 'Sederhana';
       document.getElementById('fFaultDate').value = toLocalInputValue(existing.faultDate) || nowLocalInput();
@@ -4047,7 +4123,8 @@
       };
     } else {
       document.getElementById('faultModalTitle').textContent = 'Laporan Pengambilan Data Logger Terkini';
-      document.getElementById('fLoggerId').disabled = false;
+      const comboIn = document.getElementById('fLoggerComboInput');
+      if (comboIn) comboIn.disabled = false;
       document.getElementById('fUnitRemoved').value = 'diambil';
       document.getElementById('fRetrievalDate').value = nowLocalInput();
       document.getElementById('fFaultDate').value = nowLocalInput();
@@ -4080,13 +4157,20 @@
 
   function handleFaultSubmit(e) {
     e.preventDefault();
-    const loggerId = document.getElementById('fLoggerId').value;
-    let logger = state.loggers.find((l) => l.id === loggerId);
-    if (!logger && lookupGisDma(loggerId)) {
-      logger = ensureLoggerFromGisDma(loggerId);
+    const typedId = document.getElementById('fLoggerComboInput')?.value.trim() || '';
+    const rawId = typedId || document.getElementById('fLoggerId').value.trim();
+    const normId = normalizeDmaCode(rawId);
+    document.getElementById('fLoggerId').value = rawId;
+    let logger = state.loggers.find((l) => l.id === rawId || normalizeDmaCode(l.id) === normId);
+    if (!logger && lookupGisDma(rawId)) {
+      logger = ensureLoggerFromGisDma(rawId);
+    }
+    if (!logger && normId) {
+      logger = ensureLoggerFromGisDma(normId);
     }
     if (!logger) {
-      showToast('Sila pilih DMA ID data logger.', 'error');
+      showToast('Sila pilih atau taip DMA ID data logger.', 'error');
+      document.getElementById('fLoggerComboInput')?.focus();
       return;
     }
 
@@ -4683,7 +4767,7 @@
       if (!hit || !hit.lat || !hit.lng) return;
       const latEl = document.getElementById('lLat');
       const lngEl = document.getElementById('lLng');
-      if (latEl && lngEl) {
+      if (latEl && lngEl && (latEl.value !== hit.lat || lngEl.value !== hit.lng)) {
         latEl.value = hit.lat;
         lngEl.value = hit.lng;
         showToast(`✓ Koordinat GIS auto-diisi untuk ${hit.id}`, 'success');
@@ -4761,38 +4845,57 @@
     document.getElementById('btnPrevTab').addEventListener('click', () => setFaultModalTab(currentTabIndex - 1));
     document.getElementById('btnNextTab').addEventListener('click', () => setFaultModalTab(currentTabIndex + 1));
 
-    document.getElementById('fLoggerId').addEventListener('change', (e) => {
-      openFaultModal(e.target.value, null, currentTabIndex);
+    // Unified Searchable DMA Combobox — Borang Pengambilan
+    bindDmaCombobox({
+      inputId: 'fLoggerComboInput',
+      toggleId: 'fLoggerComboToggle',
+      menuId: 'fLoggerComboMenu',
+      includeRegistered: true,
+      onPick: (val) => {
+        document.getElementById('fLoggerId').value = val;
+        openFaultModal(val, null, currentTabIndex);
+      },
     });
-    document.getElementById('fLoggerSearchFilter')?.addEventListener('input', (e) => {
-      const prev = document.getElementById('fLoggerId')?.value || '';
-      populateLoggerSelect(prev, e.target.value);
-      updateFaultLoggerLocationPreview(true);
-      updateRetrievalMapPreview();
-    });
-    document.getElementById('lGisDmaPicker')?.addEventListener('change', (e) => {
-      const val = e.target.value;
+    document.getElementById('fLoggerComboInput')?.addEventListener('change', (e) => {
+      const val = normalizeDmaCode(e.target.value);
       if (!val) return;
-      const idEl = document.getElementById('lId');
-      if (idEl) idEl.value = val;
-      const hit = lookupGisDma(val);
-      if (hit) {
-        const latEl = document.getElementById('lLat');
-        const lngEl = document.getElementById('lLng');
-        const serEl = document.getElementById('lSerial');
-        const notesEl = document.getElementById('lAccessNotes');
-        if (latEl && hit.lat) latEl.value = hit.lat;
-        if (lngEl && hit.lng) lngEl.value = hit.lng;
-        if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
-        if (notesEl && !notesEl.value) {
-          const parts = [];
-          if (hit.make) parts.push(`Meter: ${hit.make}`);
-          if (hit.pipe) parts.push(`Paip: ${hit.pipe}`);
-          if (hit.mdiam) parts.push(`Diam. Meter: ${hit.mdiam}`);
-          notesEl.value = parts.join(' · ');
-        }
-        showToast(`✓ DMA ${hit.id} & koordinat GIS auto-diisi.`, 'success');
+      document.getElementById('fLoggerId').value = val;
+      if (state.loggers.some((l) => normalizeDmaCode(l.id) === val) || lookupGisDma(val)) {
+        openFaultModal(val, null, currentTabIndex);
+      } else {
+        updateFaultLoggerLocationPreview(true);
+        updateRetrievalMapPreview();
       }
+    });
+
+    // Unified Searchable DMA Combobox — Borang Tambah Logger
+    const applyGisToLoggerForm = (val) => {
+      const hit = lookupGisDma(val);
+      if (!hit) return;
+      const idEl = document.getElementById('lId');
+      const latEl = document.getElementById('lLat');
+      const lngEl = document.getElementById('lLng');
+      const serEl = document.getElementById('lSerial');
+      const notesEl = document.getElementById('lAccessNotes');
+      if (idEl) idEl.value = hit.id;
+      if (latEl && hit.lat) latEl.value = hit.lat;
+      if (lngEl && hit.lng) lngEl.value = hit.lng;
+      if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
+      if (notesEl && !notesEl.value) {
+        const parts = [];
+        if (hit.make) parts.push(`Meter: ${hit.make}`);
+        if (hit.pipe) parts.push(`Paip: ${hit.pipe}`);
+        if (hit.mdiam) parts.push(`Diam. Meter: ${hit.mdiam}`);
+        notesEl.value = parts.join(' · ');
+      }
+      showToast(`✓ DMA ${hit.id} & koordinat GIS auto-diisi.`, 'success');
+    };
+    bindDmaCombobox({
+      inputId: 'lId',
+      toggleId: 'lIdComboToggle',
+      menuId: 'lIdComboMenu',
+      includeRegistered: false,
+      onPick: applyGisToLoggerForm,
     });
     ['fRetrievalLat', 'fRetrievalLng'].forEach((id) => {
       document.getElementById(id).addEventListener('change', updateRetrievalMapPreview);
