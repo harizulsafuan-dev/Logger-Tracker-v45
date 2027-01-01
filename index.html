@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46n" />
+  <link rel="stylesheet" href="styles.css?v=46o" />
 </head>
 <body>
   <div class="app-shell">
@@ -976,6 +976,7 @@
               <button class="dma-combo-toggle" id="lIdComboToggle" type="button" tabindex="-1" aria-label="Buka senarai DMA">▾</button>
               <div class="dma-combo-menu" id="lIdComboMenu" hidden></div>
             </div>
+            <small class="form-hint" id="lGisCoordStatus"></small>
           </div>
 
           <div class="form-group">
@@ -1021,18 +1022,8 @@
             </select>
           </div>
 
-          <div class="form-group">
-            <label for="lLat">Latitud (GPS)</label>
-            <input type="text" id="lLat" inputmode="decimal" placeholder="cth: 3.0147" />
-          </div>
-
-          <div class="form-group">
-            <label for="lLng">Longitud (GPS)</label>
-            <div class="input-with-btn">
-              <input type="text" id="lLng" inputmode="decimal" placeholder="cth: 101.6085" />
-              <button class="btn btn-sm btn-secondary" id="btnGetLoggerGps" type="button" title="Ambil koordinat GPS semasa">📍 GPS</button>
-            </div>
-          </div>
+          <input type="hidden" id="lLat" />
+          <input type="hidden" id="lLng" />
 
           <div class="form-group span-2">
             <label for="lAccessNotes">Nota Akses / Mercu Tanda</label>
@@ -1242,7 +1233,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46n"></script>
-  <script src="app.js?v=46n"></script>
+  <script src="dma-coordinates.js?v=46o"></script>
+  <script src="app.js?v=46o"></script>
 </body>
 </html>

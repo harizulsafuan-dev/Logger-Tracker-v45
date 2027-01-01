@@ -4334,10 +4334,16 @@
       document.getElementById('lLat').value = l.location.lat || '';
       document.getElementById('lLng').value = l.location.lng || '';
       document.getElementById('lAccessNotes').value = l.location.accessNotes || '';
+      const stEl = document.getElementById('lGisCoordStatus');
+      if (stEl) stEl.textContent = (l.location.lat && l.location.lng) ? '✓ Lokasi peta sedia dipadankan secara automatik.' : '';
     } else {
       document.getElementById('loggerModalTitle').textContent = 'Tambah Data Logger Terkini';
       idInput.disabled = false;
       idInput.value = '';
+      document.getElementById('lLat').value = '';
+      document.getElementById('lLng').value = '';
+      const stEl = document.getElementById('lGisCoordStatus');
+      if (stEl) stEl.textContent = 'Lokasi peta akan dikemaskini automatik mengikut DMA ID (GIS).';
     }
 
     showModal('loggerModal');
@@ -4346,7 +4352,8 @@
   function handleLoggerSubmit(e) {
     e.preventDefault();
     const originalId = document.getElementById('lOriginalId').value;
-    const id = document.getElementById('lId').value.trim().toUpperCase();
+    const rawId = document.getElementById('lId').value.trim();
+    const id = normalizeDmaCode(rawId) || rawId.toUpperCase();
     const locName = document.getElementById('lLocationName').value.trim();
 
     if (!id || !locName) {
@@ -4359,6 +4366,11 @@
       return;
     }
 
+    // Auto-padan koordinat peta terus daripada pangkalan data DMA GIS
+    const gisHit = lookupGisDma(id);
+    const resolvedLat = (gisHit && gisHit.lat) ? gisHit.lat : document.getElementById('lLat').value.trim();
+    const resolvedLng = (gisHit && gisHit.lng) ? gisHit.lng : document.getElementById('lLng').value.trim();
+
     const payload = {
       id,
       category: document.getElementById('lCategory').value,
@@ -4366,8 +4378,8 @@
       status: document.getElementById('lStatus').value,
       location: {
         name: locName,
-        lat: document.getElementById('lLat').value.trim(),
-        lng: document.getElementById('lLng').value.trim(),
+        lat: resolvedLat,
+        lng: resolvedLng,
         accessNotes: document.getElementById('lAccessNotes').value.trim(),
       },
       lastUpdated: nowLocalInput(),
@@ -4383,12 +4395,22 @@
     }
 
     saveState();
-    const savedLogger = state.loggers.find((l) => l.id === (originalId || id));
-    if (savedLogger) autoPushSheet({ action: 'upsertLogger', logger: stripPhotosForSheet(savedLogger) });
+    const targetId = originalId || id;
+    selectedPinId = targetId;
+    selectedStaffId = null;
+    selectedGisDmaId = null;
+    leafletFittedOnce = false;
+    const savedLogger = state.loggers.find((l) => l.id === targetId);
+    if (savedLogger) autoPushSheet({ action: 'upsertLogger', logger: stripPhotosForSheet(savedLogger) }, { confirmToast: true });
     hideModal('loggerModal');
     renderAll();
     if (!document.getElementById('detailModal').hidden && originalId) openLoggerDetail(originalId);
-    showToast(originalId ? 'Maklumat data logger dikemaskini.' : `Data logger ${id} berjaya ditambah.`, 'success');
+    showToast(
+      originalId
+        ? 'Maklumat data logger dikemaskini.'
+        : (resolvedLat && resolvedLng ? `Data logger ${id} berjaya ditambah & auto-dikemaskini pada peta!` : `Data logger ${id} berjaya ditambah.`),
+      'success'
+    );
   }
 
   // GPS Helper
@@ -4796,7 +4818,8 @@
       if (latEl && lngEl && (latEl.value !== hit.lat || lngEl.value !== hit.lng)) {
         latEl.value = hit.lat;
         lngEl.value = hit.lng;
-        showToast(`✓ Koordinat GIS auto-diisi untuk ${hit.id}`, 'success');
+        const stEl = document.getElementById('lGisCoordStatus');
+        if (stEl) stEl.textContent = `✓ Lokasi peta ${hit.id} sedia dikemaskini secara automatik.`;
       }
     };
     document.getElementById('lId')?.addEventListener('change', autoFillLoggerGisCoords);
@@ -4915,6 +4938,12 @@
       if (idEl) idEl.value = hit.id;
       if (latEl && hit.lat) latEl.value = hit.lat;
       if (lngEl && hit.lng) lngEl.value = hit.lng;
+      const stEl = document.getElementById('lGisCoordStatus');
+      if (stEl) {
+        stEl.textContent = (hit.lat && hit.lng)
+          ? `✓ Lokasi peta ${hit.id} sedia dikemaskini secara automatik.`
+          : `ℹ️ ${hit.id} tiada koordinat dalam GIS.`;
+      }
       if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
       if (notesEl && !notesEl.value) {
         const parts = [];
@@ -4972,7 +5001,7 @@
       updateRetrievalMapPreview();
       showToast('LOKASI LOGGER berdaftar disalin.', 'success');
     });
-    document.getElementById('btnGetLoggerGps').addEventListener('click', (e) => captureGps('lLat', 'lLng', e.currentTarget));
+    document.getElementById('btnGetLoggerGps')?.addEventListener('click', (e) => captureGps('lLat', 'lLng', e.currentTarget));
 
     document.getElementById('fFaultPhotoInput').addEventListener('change', (e) => handlePhotoInput(e.target, 'faultPhotos', 'fFaultPhotoPreview'));
     document.getElementById('fRepairPhotoInput').addEventListener('change', (e) => handlePhotoInput(e.target, 'repairPhotos', 'fRepairPhotoPreview'));
