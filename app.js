@@ -6099,7 +6099,8 @@
       document.getElementById('fLoggerType').value = existing.loggerType || '';
       document.getElementById('fDmaId').value = existing.dmaId || '';
       document.getElementById('fLoggerUnitId').value = existing.loggerUnitId || logger.serialNo || '';
-      document.getElementById('fDataFormat').value = existing.dataFormat || '';
+      const dfEl = document.getElementById('fDataFormat');
+      if (dfEl) dfEl.value = existing.dataFormat || '';
       document.getElementById('fRetrievalLat').value = existing.retrievalLat || '';
       document.getElementById('fRetrievalLng').value = existing.retrievalLng || '';
 
@@ -6241,7 +6242,7 @@
       loggerType: document.getElementById('fLoggerType').value,
       dmaId: document.getElementById('fDmaId').value.trim(),
       loggerUnitId: document.getElementById('fLoggerUnitId').value.trim(),
-      dataFormat: document.getElementById('fDataFormat').value,
+      dataFormat: document.getElementById('fDataFormat')?.value || existingRecordForStatus?.dataFormat || '',
       retrievalLat: document.getElementById('fRetrievalLat').value.trim(),
       retrievalLng: document.getElementById('fRetrievalLng').value.trim(),
 
