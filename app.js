@@ -1553,7 +1553,20 @@
     if (!code) return null;
     const db = getGisDmaDb();
     if (db[code]) return { id: code, ...db[code] };
+    // Sokong kod tanpa sifar di depan (cth: KP22 -> KP022, BG15 -> BG015, IP64 -> IP064)
+    const m = code.match(/^([A-Z]+)(\d+)(-[A-Z0-9]+)?$/);
+    if (m) {
+      const padded3 = `${m[1]}${m[2].padStart(3, '0')}${m[3] || ''}`;
+      if (db[padded3]) return { id: padded3, ...db[padded3] };
+      const stripped = `${m[1]}${String(parseInt(m[2], 10))}${m[3] || ''}`;
+      if (db[stripped]) return { id: stripped, ...db[stripped] };
+    }
     return null;
+  }
+
+  function getSiteNameForDma(rawCode) {
+    const hit = lookupGisDma(rawCode);
+    return (hit && hit.name) ? String(hit.name).trim() : '';
   }
 
   function populateDmaAutocomplete() {
@@ -1561,7 +1574,10 @@
     const ids = Object.keys(db).sort();
     const dl = document.getElementById('dmaCodeSuggestions');
     if (dl) {
-      dl.innerHTML = ids.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
+      dl.innerHTML = ids.map((id) => {
+        const nm = db[id]?.name ? `${id} — ${db[id].name}` : id;
+        return `<option value="${escapeHtml(id)}" label="${escapeHtml(nm)}"></option>`;
+      }).join('');
     }
   }
 
@@ -1579,12 +1595,17 @@
     }
 
     const filteredReg = includeReg
-      ? state.loggers.filter((l) => !q || `${l.id} ${l.category} ${l.location?.name || ''}`.toUpperCase().includes(q))
+      ? state.loggers.filter((l) => {
+        if (!q) return true;
+        const sName = getSiteNameForDma(l.id);
+        return `${l.id} ${sName} ${l.category} ${l.location?.name || ''}`.toUpperCase().includes(q);
+      })
       : [];
     const filteredGis = gisIds.filter((id) => {
       if (includeReg && regMap.has(id)) return false;
       if (!q) return true;
-      return id.toUpperCase().includes(q);
+      const g = db[id];
+      return `${id} ${g?.name || ''} ${g?.wilayah || ''}`.toUpperCase().includes(q);
     });
 
     const MAX_GIS_SHOW = 120;
@@ -1593,28 +1614,37 @@
 
     if (filteredReg.length > 0) {
       html += `<div class="dma-combo-group">Data Logger Berdaftar (${filteredReg.length})</div>`;
-      html += filteredReg.map((l) => `
-        <button type="button" class="dma-combo-opt ${l.id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(l.id)}">
-          <span>${escapeHtml(l.id)}</span>
-          <span class="dma-combo-opt-sub">${escapeHtml(l.category)} · ${escapeHtml(l.location.name)}</span>
-        </button>
-      `).join('');
+      html += filteredReg.map((l) => {
+        const sName = getSiteNameForDma(l.id);
+        const sub = [sName, l.category, l.location?.name].filter(Boolean).join(' · ');
+        return `
+          <button type="button" class="dma-combo-opt ${l.id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(l.id)}">
+            <span><strong>${escapeHtml(l.id)}</strong></span>
+            <span class="dma-combo-opt-sub">${escapeHtml(sub)}</span>
+          </button>
+        `;
+      }).join('');
     }
 
     if (shownGis.length > 0) {
-      html += `<div class="dma-combo-group">Senarai DMA GIS (${filteredGis.length} DMA)</div>`;
-      html += shownGis.map((id) => `
-        <button type="button" class="dma-combo-opt ${id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(id)}">
-          <span>${escapeHtml(id)}</span>
-        </button>
-      `).join('');
+      html += `<div class="dma-combo-group">Senarai Site ID &amp; Site Name (${filteredGis.length} tapak)</div>`;
+      html += shownGis.map((id) => {
+        const g = db[id] || {};
+        const sub = [g.name || '', g.wilayah || ''].filter(Boolean).join(' · ');
+        return `
+          <button type="button" class="dma-combo-opt ${id === selectedId ? 'is-selected' : ''}" data-combo-val="${escapeHtml(id)}">
+            <span><strong>${escapeHtml(id)}</strong></span>
+            ${sub ? `<span class="dma-combo-opt-sub">${escapeHtml(sub)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
       if (filteredGis.length > MAX_GIS_SHOW) {
-        html += `<div class="dma-combo-empty">Taip kod DMA untuk menapis baki ${filteredGis.length - MAX_GIS_SHOW} DMA lagi...</div>`;
+        html += `<div class="dma-combo-empty">Taip Site ID atau Site Name untuk menapis baki ${filteredGis.length - MAX_GIS_SHOW} tapak lagi...</div>`;
       }
     }
 
     if (!html) {
-      html = '<div class="dma-combo-empty">Tiada kod DMA sepadan ditemui.</div>';
+      html = '<div class="dma-combo-empty">Tiada Site ID atau Site Name sepadan ditemui.</div>';
     }
     menu.innerHTML = html;
     return [...filteredReg.map((l) => l.id), ...shownGis];
@@ -1692,22 +1722,23 @@
   }
 
   function ensureLoggerFromGisDma(dmaId) {
-    const code = normalizeDmaCode(dmaId);
+    const hit = lookupGisDma(dmaId);
+    const code = hit ? hit.id : normalizeDmaCode(dmaId);
     let existing = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
     if (existing) return existing;
-    const hit = lookupGisDma(code);
     const notesParts = [];
+    if (hit?.name) notesParts.push(`Tapak: ${hit.name}`);
     if (hit?.make) notesParts.push(`Meter: ${hit.make}`);
     if (hit?.pipe) notesParts.push(`Paip: ${hit.pipe}`);
     if (hit?.mdiam) notesParts.push(`Diam. Meter: ${hit.mdiam}`);
     const created = {
       id: code,
-      name: `Xilog+ — ${code}`,
+      name: hit?.name ? `${code} — ${hit.name}` : `Xilog+ — ${code}`,
       category: 'Xilog+',
       serialNo: hit?.serial || '',
       status: 'normal',
       location: {
-        name: gpsProfile.zone || 'WTGH1',
+        name: hit?.wilayah || gpsProfile.zone || 'WTGH1',
         lat: hit?.lat || '',
         lng: hit?.lng || '',
         accessNotes: notesParts.join(' · '),
@@ -3224,7 +3255,7 @@
     }
     if (query) {
       list = list.filter((l) =>
-        [l.id, l.category, l.serialNo, l.location.name, l.location.accessNotes]
+        [l.id, getSiteNameForDma(l.id), l.category, l.serialNo, l.location.name, l.location.accessNotes]
           .join(' ').toLowerCase().includes(query)
       );
     }
@@ -3267,7 +3298,7 @@
                   <span class="logger-code">${escapeHtml(l.id)}</span>
                   <span class="chip chip-neutral">${escapeHtml(l.category)}</span>
                 </div>
-                <h3 class="logger-name">${escapeHtml(l.category)} — ${escapeHtml(l.location.name)}</h3>
+                <h3 class="logger-name">${escapeHtml(getSiteNameForDma(l.id) || `${l.category} — ${l.location.name}`)}</h3>
               </div>
               ${statusBadge(loggerDisplayStatus(l))}
             </div>
@@ -3428,7 +3459,7 @@
           fillColor: isSel ? '#2563eb' : '#0ea5e9',
           fillOpacity: isSel ? 1 : 0.82,
         }).addTo(leafletGisLayer);
-        cm.bindTooltip(id, { direction: 'top', offset: [0, -6] });
+        cm.bindTooltip(g.name ? `${id} — ${g.name}` : id, { direction: 'top', offset: [0, -6] });
         cm.on('click', () => {
           selectedStaffId = null;
           selectedPinId = null;
@@ -3449,7 +3480,8 @@
         iconAnchor: [12, 12],
       });
       const marker = window.L.marker([lat, lng], { icon, zIndexOffset: 200 }).addTo(leafletLayerGroup);
-      marker.bindTooltip(`${logger.id} · ${STATUS_META[disp]?.short || logger.status}`, { direction: 'top', offset: [0, -10] });
+      const sNameMap = getSiteNameForDma(logger.id);
+      marker.bindTooltip(`${logger.id}${sNameMap ? ` (${sNameMap})` : ''} · ${STATUS_META[disp]?.short || logger.status}`, { direction: 'top', offset: [0, -10] });
       marker.on('click', () => {
         selectedStaffId = null;
         selectedGisDmaId = null;
@@ -3563,7 +3595,8 @@
             <span class="logger-code">${escapeHtml(g.id)}</span>
             <span class="badge badge-pembaikan"><span class="dot dot-gis-dma"></span>Rujukan GIS</span>
           </div>
-          <h3 style="margin:4px 0;">DMA — ${escapeHtml(g.id)}</h3>
+          <h3 style="margin:4px 0;">${escapeHtml(g.name ? `${g.id} — ${g.name}` : `DMA — ${g.id}`)}</h3>
+          ${g.wilayah ? `<div class="meta-box"><div class="meta-label">WILAYAH / DAERAH</div><div class="meta-val"><strong>${escapeHtml(g.wilayah)}</strong></div></div>` : ''}
           <div class="meta-box">
             <div class="meta-label">KOORDINAT GPS (WGS84)</div>
             <div class="meta-val"><code>${escapeHtml(g.lat || '—')}, ${escapeHtml(g.lng || '—')}</code></div>
@@ -3831,7 +3864,8 @@
       const dateMs = parseDateTimeMs(dateRaw);
       const dateObj = Number.isNaN(dateMs) ? null : new Date(dateMs);
       const dmaCode = (rec.dmaId || logger.id || '').trim().toUpperCase();
-      const zoneExtra = (rec.claimZoneName || '').trim().toUpperCase();
+      const matchedSiteName = getSiteNameForDma(dmaCode).toUpperCase();
+      const zoneExtra = (rec.claimZoneName || matchedSiteName || '').trim().toUpperCase();
       const fallbackLoc = regionName && regionName.toUpperCase() !== dmaCode ? regionName.toUpperCase() : '';
       const zoneText = zoneExtra
         ? (zoneExtra.startsWith(dmaCode) ? zoneExtra : `${dmaCode} ${zoneExtra}`.trim())
@@ -3880,7 +3914,8 @@
       const dateMs = parseDateTimeMs(dateRaw);
       const dateObj = Number.isNaN(dateMs) ? null : new Date(dateMs);
       const dmaCode = (ce.dmaId || '').trim().toUpperCase();
-      const zoneExtra = (ce.zoneName || '').trim().toUpperCase();
+      const matchedSiteName = getSiteNameForDma(dmaCode).toUpperCase();
+      const zoneExtra = (ce.zoneName || matchedSiteName || '').trim().toUpperCase();
       const zoneText = zoneExtra
         ? (zoneExtra.startsWith(dmaCode) ? zoneExtra : `${dmaCode} ${zoneExtra}`.trim())
         : dmaCode;
@@ -5399,8 +5434,11 @@
     const gUrl = mapsUrl(logger.location.lat, logger.location.lng, logger.location.name);
     const gEmbed = mapsEmbedUrl(logger.location.lat, logger.location.lng, 16);
 
-    document.getElementById('detailModalTitle').textContent = `${logger.id} — ${logger.category}`;
-    document.getElementById('detailModalSubtitle').textContent = `${logger.category}${logger.serialNo ? ` · LOGGER ID: ${logger.serialNo}` : ''}`;
+    const detailSiteName = getSiteNameForDma(logger.id);
+    document.getElementById('detailModalTitle').textContent = detailSiteName
+      ? `${logger.id} — ${detailSiteName}`
+      : `${logger.id} — ${logger.category}`;
+    document.getElementById('detailModalSubtitle').textContent = `${logger.category} · ${logger.location.name}${logger.serialNo ? ` · LOGGER ID: ${logger.serialNo}` : ''}`;
 
     const records = [...(logger.records || [])].sort((a, b) => String(b.faultDate || b.createdAt).localeCompare(String(a.faultDate || a.createdAt)));
 
@@ -5608,14 +5646,17 @@
       const hit = lookupGisDma(id);
       if (hit) {
         const coordTxt = hit.lat && hit.lng ? `${hit.lat}, ${hit.lng}` : 'Tiada GPS dalam GIS';
-        hint.textContent = `📍 Rekod DMA GIS (${coordTxt}) · Automatik didaftarkan apabila disimpan`;
+        const siteLabel = hit.name ? `${hit.id} — ${hit.name}` : hit.id;
+        hint.textContent = `📍 ${siteLabel}${hit.wilayah ? ` (${hit.wilayah})` : ''} · ${coordTxt}`;
         if (overwriteInputs || !document.getElementById('fLocationOverride').value) {
-          document.getElementById('fLocationOverride').value = gpsProfile.zone || 'WTGH1';
+          document.getElementById('fLocationOverride').value = hit.wilayah || gpsProfile.zone || 'WTGH1';
           document.getElementById('fLat').value = hit.lat || '';
           document.getElementById('fLng').value = hit.lng || '';
           document.getElementById('fRetrievalLat').value = hit.lat || '';
           document.getElementById('fRetrievalLng').value = hit.lng || '';
         }
+        const czEl = document.getElementById('fClaimZoneName');
+        if (czEl && hit.name && (overwriteInputs || !czEl.value)) czEl.value = hit.name;
         const dmaEl = document.getElementById('fDmaId');
         if (dmaEl) dmaEl.value = hit.id;
         const unitEl = document.getElementById('fLoggerUnitId');
@@ -5627,7 +5668,14 @@
       if (repHint) { repHint.hidden = true; repHint.innerHTML = ''; }
       return;
     }
-    hint.textContent = `Wilayah berdaftar: ${logger.location.name}`;
+    const loggerSiteName = getSiteNameForDma(logger.id);
+    hint.textContent = loggerSiteName
+      ? `📍 ${loggerSiteName} · Wilayah: ${logger.location.name}`
+      : `Wilayah berdaftar: ${logger.location.name}`;
+    const czEl2 = document.getElementById('fClaimZoneName');
+    if (czEl2 && loggerSiteName && (overwriteInputs || !czEl2.value)) {
+      czEl2.value = loggerSiteName;
+    }
     if (overwriteInputs || !document.getElementById('fLocationOverride').value) {
       document.getElementById('fLocationOverride').value = logger.location.name;
       document.getElementById('fLat').value = logger.location.lat || '';
@@ -6634,25 +6682,31 @@
       const latEl = document.getElementById('lLat');
       const lngEl = document.getElementById('lLng');
       const serEl = document.getElementById('lSerial');
+      const locEl = document.getElementById('lLocationName');
       const notesEl = document.getElementById('lAccessNotes');
       if (idEl) idEl.value = hit.id;
       if (latEl && hit.lat) latEl.value = hit.lat;
       if (lngEl && hit.lng) lngEl.value = hit.lng;
+      if (locEl && hit.wilayah && Array.from(locEl.options).some((o) => o.value === hit.wilayah)) {
+        locEl.value = hit.wilayah;
+      }
       const stEl = document.getElementById('lGisCoordStatus');
       if (stEl) {
+        const siteDesc = hit.name ? `${hit.id} — ${hit.name}` : hit.id;
         stEl.textContent = (hit.lat && hit.lng)
-          ? `✓ Lokasi peta ${hit.id} sedia dikemaskini secara automatik.`
-          : `ℹ️ ${hit.id} tiada koordinat dalam GIS.`;
+          ? `✓ ${siteDesc}${hit.wilayah ? ` (${hit.wilayah})` : ''} · Lokasi peta auto-dipadankan.`
+          : `✓ ${siteDesc} (tiada koordinat GPS dalam GIS).`;
       }
       if (serEl && !serEl.value && hit.serial) serEl.value = hit.serial;
       if (notesEl && !notesEl.value) {
         const parts = [];
+        if (hit.name) parts.push(`Tapak: ${hit.name}`);
         if (hit.make) parts.push(`Meter: ${hit.make}`);
         if (hit.pipe) parts.push(`Paip: ${hit.pipe}`);
         if (hit.mdiam) parts.push(`Diam. Meter: ${hit.mdiam}`);
         notesEl.value = parts.join(' · ');
       }
-      showToast(`✓ DMA ${hit.id} & koordinat GIS auto-diisi.`, 'success');
+      showToast(`✓ ${hit.id}${hit.name ? ` (${hit.name})` : ''} auto-dipadankan.`, 'success');
     };
     bindDmaCombobox({
       inputId: 'lId',
@@ -6870,24 +6924,33 @@
       const lbl = e.target.closest('.claim-bq-opt');
       if (lbl) lbl.classList.toggle('is-checked', e.target.checked);
     });
+    const applySiteInfoToClaimForm = (val, forceZone = false) => {
+      const gis = lookupGisDma(val);
+      const code = gis ? gis.id : (normalizeDmaCode(val) || String(val || '').trim().toUpperCase());
+      const reg = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
+      const snEl = document.getElementById('cSerialNo');
+      const wilEl = document.getElementById('cWilayah');
+      const zoneEl = document.getElementById('cZoneName');
+      if (zoneEl && gis?.name && (forceZone || !zoneEl.value.trim())) {
+        zoneEl.value = gis.name;
+      }
+      if (snEl && !snEl.value) {
+        snEl.value = reg?.serialNo || gis?.serial || '';
+      }
+      const targetWil = gis?.wilayah || reg?.location?.name || '';
+      if (wilEl && targetWil && Array.from(wilEl.options).some((o) => o.value === targetWil)) {
+        wilEl.value = targetWil;
+      }
+    };
     bindDmaCombobox({
       inputId: 'cDmaComboInput',
       toggleId: 'cDmaComboToggle',
       menuId: 'cDmaComboMenu',
       includeRegistered: true,
-      onPick: (val) => {
-        const code = normalizeDmaCode(val) || val.toUpperCase();
-        const reg = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
-        const gis = lookupGisDma(code);
-        const snEl = document.getElementById('cSerialNo');
-        const wilEl = document.getElementById('cWilayah');
-        if (snEl && !snEl.value) {
-          snEl.value = reg?.serialNo || gis?.serial || '';
-        }
-        if (wilEl && reg?.location?.name && Array.from(wilEl.options).some((o) => o.value === reg.location.name)) {
-          wilEl.value = reg.location.name;
-        }
-      },
+      onPick: (val) => applySiteInfoToClaimForm(val, true),
+    });
+    document.getElementById('cDmaComboInput')?.addEventListener('change', (e) => {
+      applySiteInfoToClaimForm(e.target.value, true);
     });
     document.getElementById('fClaimItemsGrid')?.addEventListener('change', (e) => {
       if (!e.target.classList.contains('claim-bq-checkbox')) return;
