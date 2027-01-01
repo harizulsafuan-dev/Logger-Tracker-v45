@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46s" />
+  <link rel="stylesheet" href="styles.css?v=46t" />
 </head>
 <body>
   <div class="app-shell">
@@ -628,6 +628,18 @@
               <div class="table-scroll" id="reportSummaryTable"></div>
             </div>
 
+            <!-- Repeat-Fault Loggers Summary (CEO Report) -->
+            <div class="card ceo-card" id="repeatLoggersCard">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Analisis Data Logger Kerosakan Berulang (&ge; 2 Kali)</h2>
+                  <p class="card-desc">Senarai DMA yang berulang masuk servis lengkap dengan kekerapan, jumlah masa baik pulih, purata masa &amp; selang antara kerosakan</p>
+                </div>
+                <span class="badge badge-diambil" id="repeatLoggersBadge">0 unit berulang</span>
+              </div>
+              <div class="table-scroll" id="repeatLoggersTable"></div>
+            </div>
+
             <!-- Print-only Signature Block -->
             <div class="print-only ceo-sign-row">
               <div class="ceo-sign-box">
@@ -717,6 +729,7 @@
               </div>
               <input type="hidden" id="fLoggerId" />
               <small class="form-hint" id="fLoggerLocationPreview"></small>
+              <div class="repeat-history-hint" id="fRepeatHistoryHint" hidden></div>
             </div>
 
             <div class="form-group">
@@ -1212,7 +1225,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46s"></script>
-  <script src="app.js?v=46s"></script>
+  <script src="dma-coordinates.js?v=46t"></script>
+  <script src="app.js?v=46t"></script>
 </body>
 </html>

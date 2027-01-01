@@ -2270,6 +2270,90 @@
     return completed[0];
   }
 
+  /**
+   * Kira statistik sejarah & kerosakan berulang bagi satu unit Data Logger (DMA):
+   * - Bilangan kali masuk servis/kerosakan (totalCount, isRepeat)
+   * - Jumlah keseluruhan masa pembaikan (totalRepairMs) & purata masa baik pulih (avgRepairMs)
+   * - Selang masa antara kerosakan berturut-turut (avgGapMs, lastGapMs, gapFromPrevMs per kejadian)
+   * - Punca kerosakan paling kerap berulang (topFaultType, topFaultCount)
+   */
+  function getLoggerFaultHistoryStats(logger) {
+    const raw = Array.isArray(logger?.records) ? logger.records.filter(Boolean) : [];
+    const chrono = [...raw].sort((a, b) => {
+      const ma = parseDateTimeMs(a.retrievalDate || a.faultDate || a.createdAt) || 0;
+      const mb = parseDateTimeMs(b.retrievalDate || b.faultDate || b.createdAt) || 0;
+      return ma - mb;
+    });
+
+    let totalRepairMs = 0;
+    let validRepairCount = 0;
+    let completedRepairMs = 0;
+    let completedCount = 0;
+    let activeCount = 0;
+    const gaps = [];
+    const faultCounts = new Map();
+    const byRecId = new Map();
+
+    chrono.forEach((rec, idx) => {
+      const dur = calcRepairDuration(rec);
+      const isDone = rec.status === 'selesai' || rec.status === 'selesai_pantau' || rec.postDataVerified === 'normal';
+      if (isDone) completedCount++;
+      else activeCount++;
+
+      if (Number.isFinite(dur.ms) && dur.ms >= 0) {
+        totalRepairMs += dur.ms;
+        validRepairCount++;
+        if (dur.done) completedRepairMs += dur.ms;
+      }
+
+      const fType = String(rec.faultType || 'Lain-lain').trim();
+      faultCounts.set(fType, (faultCounts.get(fType) || 0) + 1);
+
+      let gapFromPrevMs = null;
+      if (idx > 0) {
+        const prev = chrono[idx - 1];
+        const prevEndStr = prev.repairDate || prev.retrievalDate || prev.faultDate || prev.createdAt;
+        const curStartStr = rec.retrievalDate || rec.faultDate || rec.createdAt;
+        const prevEndMs = parseDateTimeMs(prevEndStr);
+        const curStartMs = parseDateTimeMs(curStartStr);
+        if (!Number.isNaN(prevEndMs) && !Number.isNaN(curStartMs) && curStartMs >= prevEndMs) {
+          gapFromPrevMs = curStartMs - prevEndMs;
+          gaps.push(gapFromPrevMs);
+        }
+      }
+
+      byRecId.set(rec.id, {
+        incidentNo: idx + 1,
+        dur,
+        gapFromPrevMs,
+        prevIncidentNo: idx > 0 ? idx : null,
+      });
+    });
+
+    const sortedFaults = [...faultCounts.entries()].sort((a, b) => b[1] - a[1]);
+    const avgRepairMs = completedCount > 0 && completedRepairMs >= 0
+      ? completedRepairMs / completedCount
+      : (validRepairCount > 0 ? totalRepairMs / validRepairCount : null);
+    const avgGapMs = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
+    const lastGapMs = gaps.length ? gaps[gaps.length - 1] : null;
+
+    return {
+      totalCount: chrono.length,
+      isRepeat: chrono.length >= 2,
+      completedCount,
+      activeCount,
+      totalRepairMs: validRepairCount > 0 ? totalRepairMs : null,
+      avgRepairMs,
+      avgGapMs,
+      lastGapMs,
+      topFaultType: sortedFaults.length ? sortedFaults[0][0] : '',
+      topFaultCount: sortedFaults.length ? sortedFaults[0][1] : 0,
+      faultBreakdown: sortedFaults,
+      byRecId,
+      latestRecord: chrono.length ? chrono[chrono.length - 1] : null,
+    };
+  }
+
   function loggerDisplayStatus(logger) {
     if (logger.status === 'normal' && getLatestCompletedRepair(logger)) {
       return 'selesai';
@@ -2987,7 +3071,14 @@
                 <span>Kemaskini: ${formatDateTime(l.lastUpdated)}</span>
               </div>
               ${activeCount ? `<div class="info-row"><span class="chip chip-kritikal">${activeCount} rekod kerosakan aktif</span></div>` : ''}
-              ${lastRepaired ? `<div class="info-row" style="color:#1d4ed8;font-weight:600;"><span>✓ Masa baik pulih: ${escapeHtml(calcRepairDuration(lastRepaired).shortLabel)}</span></div>` : ''}
+              ${(() => {
+                const hStats = getLoggerFaultHistoryStats(l);
+                if (hStats.isRepeat) {
+                  return `<div class="info-row" style="flex-wrap:wrap;gap:6px;"><span class="chip chip-repeat">🔁 Berulang ${hStats.totalCount}×</span><span style="font-size:12px;color:#92400e;font-weight:600;">Jumlah: ${hStats.totalRepairMs !== null ? escapeHtml(formatDurationMs(hStats.totalRepairMs)) : '—'}${hStats.avgGapMs !== null ? ` · Selang: ${escapeHtml(formatDurationMs(hStats.avgGapMs))}` : ''}</span></div>`;
+                }
+                return '';
+              })()}
+              ${lastRepaired ? `<div class="info-row" style="color:#1d4ed8;font-weight:600;"><span>✓ Masa baik pulih terkini: ${escapeHtml(calcRepairDuration(lastRepaired).shortLabel)}</span></div>` : ''}
             </div>
 
             <div class="logger-card-footer">
@@ -3026,7 +3117,13 @@
                     <tr class="${l.status === 'diambil' ? 'row-status-diambil' : ''}">
                       <td><span class="logger-code">${escapeHtml(l.id)}</span></td>
                       <td><strong>${escapeHtml(l.category)}</strong>${l.serialNo ? `<div style="font-size:12px;color:var(--text-subtle);">LOGGER ID: <code>${escapeHtml(l.serialNo)}</code></div>` : ''}</td>
-                      <td>${statusBadge(loggerDisplayStatus(l))}${l.status === 'normal' && getLatestCompletedRepair(l) ? `<div style="font-size:11.5px;color:#1d4ed8;font-weight:600;margin-top:3px;">Masa baik pulih: ${escapeHtml(calcRepairDuration(getLatestCompletedRepair(l)).shortLabel)}</div>` : ''}</td>
+                      <td>${statusBadge(loggerDisplayStatus(l))}${(() => {
+                        const hs = getLoggerFaultHistoryStats(l);
+                        let extra = '';
+                        if (hs.isRepeat) extra += `<div style="margin-top:4px;"><span class="chip chip-repeat" style="font-size:11px;padding:1px 7px;">🔁 Berulang ${hs.totalCount}×</span>${hs.totalRepairMs !== null ? `<span style="font-size:11px;color:#92400e;margin-left:5px;">Jumlah: ${escapeHtml(formatDurationMs(hs.totalRepairMs))}</span>` : ''}</div>`;
+                        if (l.status === 'normal' && getLatestCompletedRepair(l)) extra += `<div style="font-size:11.5px;color:#1d4ed8;font-weight:600;margin-top:3px;">Masa baik pulih: ${escapeHtml(calcRepairDuration(getLatestCompletedRepair(l)).shortLabel)}</div>`;
+                        return extra;
+                      })()}</td>
                       <td><strong>${escapeHtml(l.location.name)}</strong></td>
                       <td>${l.serialNo ? `<code>${escapeHtml(l.serialNo)}</code>` : '—'}</td>
                       <td>${formatDateTime(l.lastUpdated)}</td>
@@ -3771,6 +3868,51 @@
       }
     }
 
+    // 3. Repeat-Fault Loggers Table (DMA yang berulang masuk servis >= 2 kali)
+    const repWrap = document.getElementById('repeatLoggersTable');
+    const repBadge = document.getElementById('repeatLoggersBadge');
+    if (repWrap) {
+      const repeatItems = state.loggers
+        .map((l) => ({ logger: l, stats: getLoggerFaultHistoryStats(l) }))
+        .filter((x) => x.stats.isRepeat)
+        .sort((a, b) => (b.stats.totalCount - a.stats.totalCount) || ((b.stats.totalRepairMs || 0) - (a.stats.totalRepairMs || 0)));
+      if (repBadge) repBadge.textContent = `${repeatItems.length} unit berulang`;
+      if (repeatItems.length === 0) {
+        repWrap.innerHTML = '<div class="empty-state" style="padding:18px;"><span>Tiada data logger yang mengalami kerosakan berulang (&ge; 2 kali) setakat ini.</span></div>';
+      } else {
+        repWrap.innerHTML = `
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>DMA ID</th>
+                <th>Brand / Jenis</th>
+                <th>Wilayah</th>
+                <th style="text-align:center;">Kekerapan</th>
+                <th>Jumlah Masa Pembaikan</th>
+                <th>Purata Masa Baik Pulih</th>
+                <th>Selang Purata Antara Kerosakan</th>
+                <th>Sejarah Punca Kerosakan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${repeatItems.map(({ logger, stats }) => `
+                <tr>
+                  <td><button class="btn btn-xs btn-ghost" data-view-logger="${escapeHtml(logger.id)}" type="button"><span class="logger-code">${escapeHtml(logger.id)}</span></button></td>
+                  <td><strong>${escapeHtml(logger.category)}</strong></td>
+                  <td>${escapeHtml(logger.location.name)}</td>
+                  <td style="text-align:center;"><span class="chip chip-repeat">🔁 ${stats.totalCount} kali</span></td>
+                  <td><strong>${stats.totalRepairMs !== null ? escapeHtml(formatDurationMs(stats.totalRepairMs)) : '—'}</strong></td>
+                  <td>${stats.avgRepairMs !== null ? escapeHtml(formatDurationMs(stats.avgRepairMs)) : '—'}</td>
+                  <td>${stats.avgGapMs !== null ? escapeHtml(formatDurationMs(stats.avgGapMs)) : '—'}</td>
+                  <td>${stats.faultBreakdown.map(([ft, cnt]) => `${escapeHtml(ft)} (${cnt}×)`).join(', ')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+
     // 1. Monthly Overall Report (shows all months or selected month)
     const mWrap = document.getElementById('monthlyReportTable');
     const monthlyKeysToShow = reportMonthFilter === 'all' ? monthKeys : [reportMonthFilter];
@@ -3965,11 +4107,51 @@
         </div>
       ` : ''}
 
+      ${(() => {
+        const hStats = getLoggerFaultHistoryStats(logger);
+        if (hStats.totalCount === 0) return '';
+        return `
+          <div class="repeat-summary-card ${hStats.isRepeat ? 'is-repeat' : ''}">
+            <div class="repeat-summary-head">
+              <strong>${hStats.isRepeat ? `🔁 Analisis Kerosakan Berulang (${hStats.totalCount} Kali Masuk Servis)` : '📊 Ringkasan Masa &amp; Rekod Kerosakan'}</strong>
+              ${hStats.isRepeat ? `<span class="chip chip-repeat">Kerosakan Berulang ${hStats.totalCount}×</span>` : `<span class="chip chip-info">1 Kejadian</span>`}
+            </div>
+            <div class="repeat-kpi-grid">
+              <div class="repeat-kpi-box">
+                <div class="repeat-kpi-label">Kekerapan Masuk</div>
+                <div class="repeat-kpi-val">${hStats.totalCount} kali (${hStats.completedCount} siap · ${hStats.activeCount} aktif)</div>
+              </div>
+              <div class="repeat-kpi-box">
+                <div class="repeat-kpi-label">Jumlah Masa Pembaikan</div>
+                <div class="repeat-kpi-val">${hStats.totalRepairMs !== null ? escapeHtml(formatDurationMs(hStats.totalRepairMs)) : '—'}</div>
+              </div>
+              <div class="repeat-kpi-box">
+                <div class="repeat-kpi-label">Purata Masa Baik Pulih</div>
+                <div class="repeat-kpi-val">${hStats.avgRepairMs !== null ? escapeHtml(formatDurationMs(hStats.avgRepairMs)) : '—'}</div>
+              </div>
+              <div class="repeat-kpi-box">
+                <div class="repeat-kpi-label">Selang Antara Kerosakan</div>
+                <div class="repeat-kpi-val">${hStats.avgGapMs !== null ? escapeHtml(formatDurationMs(hStats.avgGapMs)) : (hStats.isRepeat ? 'Kurang 1 minit' : '—')}</div>
+              </div>
+              ${hStats.topFaultType ? `
+                <div class="repeat-kpi-box">
+                  <div class="repeat-kpi-label">Punca Paling Kerap</div>
+                  <div class="repeat-kpi-val" style="font-size:12.5px;">${escapeHtml(hStats.topFaultType)} (${hStats.topFaultCount}×)</div>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      })()}
+
       <div class="section-divider" style="margin-bottom:12px;">Sejarah Kerosakan, Pengambilan Data &amp; Pembaikan (${records.length})</div>
 
       ${records.length === 0
         ? '<div class="empty-state"><strong>Tiada rekod kerosakan</strong><span>Unit ini beroperasi normal tanpa laporan gangguan.</span></div>'
-        : `<div class="timeline">${records.map((rec) => {
+        : `<div class="timeline">${(() => {
+            const hStats = getLoggerFaultHistoryStats(logger);
+            return records.map((rec) => {
+            const recMeta = hStats.byRecId.get(rec.id) || { incidentNo: 1, gapFromPrevMs: null, prevIncidentNo: null };
             const photosBlock = (arr, label) => arr?.length ? `
               <div style="margin-top:8px;">
                 <div style="font-size:11.5px;font-weight:600;color:var(--text-subtle);margin-bottom:4px;">${label}:</div>
@@ -3981,11 +4163,16 @@
               <div class="timeline-card status-${escapeHtml(rec.status)}">
                 <div class="priority-top">
                   <div>
-                    <strong>${escapeHtml(rec.faultType)}</strong>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="chip ${recMeta.incidentNo >= 2 ? 'chip-repeat' : 'chip-info'}" style="font-size:11px;padding:1px 7px;">Kejadian #${recMeta.incidentNo}</span>
+                      <strong>${escapeHtml(rec.faultType)}</strong>
+                    </div>
                     <div class="priority-meta">
-                      <span>🕒 ${formatDateTime(rec.faultDate)}</span>
+                      <span>🕒 Diambil: ${formatDateTime(rec.retrievalDate || rec.faultDate)}</span>
+                      ${rec.repairDate ? `<span>✅ Siap: ${formatDateTime(rec.repairDate)}</span>` : ''}
                       ${rec.reportedBy ? `<span>👤 ${escapeHtml(rec.reportedBy)}</span>` : ''}
                     </div>
+                    ${recMeta.gapFromPrevMs !== null ? `<div class="repeat-gap-pill">⏱️ Berulang ${escapeHtml(formatDurationMs(recMeta.gapFromPrevMs))} selepas Kejadian #${recMeta.prevIncidentNo}</div>` : ''}
                   </div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     ${severityChip(rec.severity)}
@@ -4029,7 +4216,8 @@
                 </div>
               </div>
             `;
-          }).join('')}</div>`
+          }).join('');
+        })()}</div>`
       }
     `;
 
@@ -4088,6 +4276,8 @@
       } else {
         hint.textContent = '';
       }
+      const repHint = document.getElementById('fRepeatHistoryHint');
+      if (repHint) { repHint.hidden = true; repHint.innerHTML = ''; }
       return;
     }
     hint.textContent = `Wilayah berdaftar: ${logger.location.name}`;
@@ -4110,6 +4300,19 @@
     const unitEl = document.getElementById('fLoggerUnitId');
     if (unitEl && (overwriteInputs || !unitEl.value)) {
       unitEl.value = logger.serialNo || '';
+    }
+    const repHint = document.getElementById('fRepeatHistoryHint');
+    if (repHint) {
+      const hs = getLoggerFaultHistoryStats(logger);
+      if (hs.totalCount > 0) {
+        const lastRec = hs.latestRecord;
+        const lastDateTxt = lastRec ? formatDateTime(lastRec.repairDate || lastRec.retrievalDate || lastRec.faultDate) : '—';
+        repHint.innerHTML = `<strong>🔁 Sejarah Kerosakan (${hs.totalCount} rekod terdahulu):</strong> Jumlah masa baik pulih: <strong>${hs.totalRepairMs !== null ? escapeHtml(formatDurationMs(hs.totalRepairMs)) : '—'}</strong>${hs.avgGapMs !== null ? ` · Selang purata: <strong>${escapeHtml(formatDurationMs(hs.avgGapMs))}</strong>` : ''}<br/>Terkini: <strong>${escapeHtml(lastRec?.faultType || '—')}</strong> (${escapeHtml(lastDateTxt)})`;
+        repHint.hidden = false;
+      } else {
+        repHint.hidden = true;
+        repHint.innerHTML = '';
+      }
     }
   }
 
