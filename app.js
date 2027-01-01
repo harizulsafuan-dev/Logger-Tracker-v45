@@ -517,6 +517,130 @@
   let leafletFittedOnce = false;
 
   const TAB_IDS = ['tab-retrieval', 'tab-fault'];
+  const PHOTO_IDB_NAME = 'LoggerTrackPhotoDB';
+  const PHOTO_IDB_STORE = 'photos';
+  const photoVaultCache = new Map();
+  const drivePhotoFetchInFlight = new Set();
+  const recentlySavedClaims = new Map();
+  let activePhotoLoads = 0;
+
+  function openPhotoIdb() {
+    return new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        const req = indexedDB.open(PHOTO_IDB_NAME, 1);
+        req.onupgradeneeded = (ev) => {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains(PHOTO_IDB_STORE)) {
+            db.createObjectStore(PHOTO_IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function idbPutPhoto(key, dataUrl) {
+    if (!key) return;
+    if (dataUrl) photoVaultCache.set(key, dataUrl);
+    else photoVaultCache.delete(key);
+    openPhotoIdb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(PHOTO_IDB_STORE, 'readwrite');
+        const store = tx.objectStore(PHOTO_IDB_STORE);
+        if (dataUrl) store.put(dataUrl, key);
+        else store.delete(key);
+      } catch (e) { /* ignore */ }
+    });
+  }
+
+  function idbDeletePhoto(key) {
+    idbPutPhoto(key, '');
+  }
+
+  function persistAllPhotosToVault(obj) {
+    if (!obj) return;
+    (obj.claimEntries || []).forEach((ce) => {
+      if (!ce || !ce.id) return;
+      if (ce.beforePhoto) idbPutPhoto(`claim:${ce.id}:before`, ce.beforePhoto);
+      if (ce.afterPhoto) idbPutPhoto(`claim:${ce.id}:after`, ce.afterPhoto);
+    });
+    (obj.loggers || []).forEach((l) => {
+      (l.records || []).forEach((r) => {
+        if (!r || !r.id) return;
+        if (Array.isArray(r.faultPhotos) && r.faultPhotos[0]) idbPutPhoto(`fault:${r.id}:0`, r.faultPhotos[0]);
+        if (Array.isArray(r.repairPhotos) && r.repairPhotos[0]) idbPutPhoto(`repair:${r.id}:0`, r.repairPhotos[0]);
+      });
+    });
+  }
+
+  function reattachPhotosFromVault(obj) {
+    if (!obj || photoVaultCache.size === 0) return false;
+    let changed = false;
+    (obj.claimEntries || []).forEach((ce) => {
+      if (!ce || !ce.id) return;
+      if (!ce.beforePhoto && photoVaultCache.has(`claim:${ce.id}:before`)) {
+        ce.beforePhoto = photoVaultCache.get(`claim:${ce.id}:before`);
+        changed = true;
+      }
+      if (!ce.afterPhoto && photoVaultCache.has(`claim:${ce.id}:after`)) {
+        ce.afterPhoto = photoVaultCache.get(`claim:${ce.id}:after`);
+        changed = true;
+      }
+    });
+    (obj.loggers || []).forEach((l) => {
+      (l.records || []).forEach((r) => {
+        if (!r || !r.id) return;
+        if ((!Array.isArray(r.faultPhotos) || !r.faultPhotos.length) && photoVaultCache.has(`fault:${r.id}:0`)) {
+          r.faultPhotos = [photoVaultCache.get(`fault:${r.id}:0`)];
+          changed = true;
+        }
+        if ((!Array.isArray(r.repairPhotos) || !r.repairPhotos.length) && photoVaultCache.has(`repair:${r.id}:0`)) {
+          r.repairPhotos = [photoVaultCache.get(`repair:${r.id}:0`)];
+          changed = true;
+        }
+      });
+    });
+    return changed;
+  }
+
+  function hydratePhotoVault() {
+    openPhotoIdb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(PHOTO_IDB_STORE, 'readonly');
+        const store = tx.objectStore(PHOTO_IDB_STORE);
+        const req = store.openCursor();
+        req.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor) {
+            if (cursor.key && cursor.value) photoVaultCache.set(String(cursor.key), String(cursor.value));
+            cursor.continue();
+          } else {
+            persistAllPhotosToVault(state);
+            if (reattachPhotosFromVault(state)) {
+              renderAll();
+            }
+          }
+        };
+      } catch (e) { /* ignore */ }
+    });
+  }
+
+  function stripHeavyPhotosForLocalStorage(obj) {
+    return {
+      ...obj,
+      loggers: (obj.loggers || []).map((l) => ({
+        ...l,
+        records: (l.records || []).map((r) => ({ ...r, faultPhotos: [], repairPhotos: [] })),
+      })),
+      claimEntries: (obj.claimEntries || []).map((ce) => ({ ...ce, beforePhoto: '', afterPhoto: '' })),
+    };
+  }
 
   // Utilities
   function loadState() {
@@ -540,15 +664,23 @@
 
   function saveStateObj(obj) {
     obj.lastSaved = new Date().toISOString();
+    persistAllPhotosToVault(obj);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
       updateStorageIndicator(true);
       return true;
     } catch (e) {
-      console.error('Storan penuh:', e);
-      updateStorageIndicator(false);
-      showToast('Storan pelayar penuh! Cuba padam sebahagian gambar atau eksport JSON.', 'error');
-      return false;
+      // Jika localStorage melebihi had 5MB kerana banyak foto, simpan teks dalam localStorage & foto kekal selamat dalam IndexedDB!
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stripHeavyPhotosForLocalStorage(obj)));
+        updateStorageIndicator(true);
+        return true;
+      } catch (e2) {
+        console.error('Storan penuh:', e2);
+        updateStorageIndicator(false);
+        showToast('Storan pelayar penuh! Cuba eksport JSON sebagai sandaran.', 'error');
+        return false;
+      }
     }
   }
 
@@ -1291,7 +1423,8 @@
         saveGpsHolidaysLocal(data.workSchedule.holidays);
       }
 
-      if (Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)) {
+      const hasRemoteClaims = Array.isArray(data.claimEntries) && data.claimEntries.length > 0;
+      if ((Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)) || hasRemoteClaims) {
         // Kekalkan foto tempatan (dan data claim tempatan jika Apps Script belum dikemaskini) mengikut ID rekod
         const localRecMap = new Map();
         (state.loggers || []).forEach((l) => {
@@ -1299,7 +1432,10 @@
             if (r && r.id) localRecMap.set(r.id, r);
           });
         });
-        data.loggers.forEach((l) => {
+        const nextLoggers = Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)
+          ? data.loggers
+          : (state.loggers || []);
+        nextLoggers.forEach((l) => {
           (l.records || []).forEach((r) => {
             r.claimItems = normalizeClaimItems(r.claimItems);
             const prev = localRecMap.get(r.id);
@@ -1325,33 +1461,41 @@
             }
           });
         });
-        normalizeLoggersDates(data.loggers);
-        checkNewRetrievalsForHarizul(data.loggers, false);
-        // Segerakkan rekod Borang Tuntutan Claim (kekalkan foto tempatan mengikut ID)
+        normalizeLoggersDates(nextLoggers);
+        checkNewRetrievalsForHarizul(nextLoggers, false);
+
+        // Segerakkan rekod Borang Tuntutan Claim (kekalkan foto tempatan + IndexedDB + lindungi entri baru disimpan < 60s)
         const prevClaims = Array.isArray(state.claimEntries) ? state.claimEntries : [];
         let mergedClaims = prevClaims;
         if (Array.isArray(data.claimEntries)) {
           const prevMap = new Map(prevClaims.map((c) => [c.id, c]));
+          const nowMs = Date.now();
           mergedClaims = data.claimEntries.map((c) => {
             const old = prevMap.get(c.id);
+            const savedAt = recentlySavedClaims.get(c.id) || 0;
+            const isRecent = (nowMs - savedAt) < 60000;
+            const base = (isRecent && old) ? { ...c, ...old } : c;
             return {
-              ...c,
-              claimItems: normalizeClaimItems(c.claimItems),
-              beforePhoto: c.beforePhoto || old?.beforePhoto || '',
-              afterPhoto: c.afterPhoto || old?.afterPhoto || '',
-              beforePhotoDriveId: c.beforePhotoDriveId || old?.beforePhotoDriveId || '',
-              afterPhotoDriveId: c.afterPhotoDriveId || old?.afterPhotoDriveId || '',
+              ...base,
+              claimItems: normalizeClaimItems(base.claimItems),
+              beforePhoto: base.beforePhoto || old?.beforePhoto || photoVaultCache.get(`claim:${c.id}:before`) || '',
+              afterPhoto: base.afterPhoto || old?.afterPhoto || photoVaultCache.get(`claim:${c.id}:after`) || '',
+              beforePhotoDriveId: base.beforePhotoDriveId || c.beforePhotoDriveId || old?.beforePhotoDriveId || '',
+              afterPhotoDriveId: base.afterPhotoDriveId || c.afterPhotoDriveId || old?.afterPhotoDriveId || '',
             };
           });
-          // Kekalkan entri tempatan yang mungkin belum wujud di Apps Script versi lama
+          // Kekalkan entri tempatan yang belum naik ke Sheet atau baru disimpan dalam 60 saat terakhir
           const remoteIds = new Set(mergedClaims.map((c) => c.id));
           prevClaims.forEach((old) => {
-            if (old && old.id && !remoteIds.has(old.id) && old._localOnly) {
+            if (!old || !old.id || remoteIds.has(old.id)) return;
+            const isRecent = (nowMs - (recentlySavedClaims.get(old.id) || 0)) < 60000;
+            if (old._localOnly || isRecent) {
               mergedClaims.push(old);
             }
           });
         }
-        state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers, claimEntries: mergedClaims };
+        state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: nextLoggers, claimEntries: mergedClaims };
+        reattachPhotosFromVault(state);
         saveState();
         enrichLoggersFromGisDb();
         harvestKnownStaffNames();
@@ -3871,8 +4015,12 @@
         ? (zoneExtra.startsWith(dmaCode) ? zoneExtra : `${dmaCode} ${zoneExtra}`.trim())
         : (fallbackLoc ? `${dmaCode} ${fallbackLoc}`.trim() : dmaCode);
       const sn = (rec.loggerUnitId || logger.serialNo || '').trim();
-      const beforePhotoLocal = (Array.isArray(rec.faultPhotos) && rec.faultPhotos[0]) ? rec.faultPhotos[0] : '';
-      const afterPhotoLocal = (Array.isArray(rec.repairPhotos) && rec.repairPhotos[0]) ? rec.repairPhotos[0] : '';
+      const beforePhotoLocal = (Array.isArray(rec.faultPhotos) && rec.faultPhotos[0])
+        ? rec.faultPhotos[0]
+        : (photoVaultCache.get(`fault:${rec.id}:0`) || '');
+      const afterPhotoLocal = (Array.isArray(rec.repairPhotos) && rec.repairPhotos[0])
+        ? rec.repairPhotos[0]
+        : (photoVaultCache.get(`repair:${rec.id}:0`) || '');
 
       items.forEach((bqId) => {
         const bq = BQ_CLAIM_BY_ID[bqId];
@@ -3939,8 +4087,8 @@
           zoneText,
           sn,
           damageText: customDamage || bq.defaultFaultLabel || bq.sheetName.toUpperCase(),
-          beforePhotoLocal: ce.beforePhoto || '',
-          afterPhotoLocal: ce.afterPhoto || '',
+          beforePhotoLocal: ce.beforePhoto || photoVaultCache.get(`claim:${ce.id}:before`) || '',
+          afterPhotoLocal: ce.afterPhoto || photoVaultCache.get(`claim:${ce.id}:after`) || '',
           beforePhotoDriveId: ce.beforePhotoDriveId || '',
           afterPhotoDriveId: ce.afterPhotoDriveId || '',
           submittedBy: ce.submittedBy || '',
@@ -3957,6 +4105,38 @@
       monthKey: reportMonthFilter,
       wilayahFilter: claimWilayahFilterVal,
       scopedFaultList: scopedList,
+    });
+  }
+
+  function hydrateDrivePhotoForEntry(ent, side) {
+    const driveId = side === 'before' ? ent.beforePhotoDriveId : ent.afterPhotoDriveId;
+    if (!driveId || !sheetConfig.url) return;
+    const cacheKey = ent.source === 'standalone'
+      ? `claim:${ent.entryId}:${side}`
+      : (side === 'before' ? `fault:${ent.entryId}:0` : `repair:${ent.entryId}:0`);
+    if (photoVaultCache.has(cacheKey) || drivePhotoFetchInFlight.has(cacheKey)) return;
+    drivePhotoFetchInFlight.add(cacheKey);
+    resolveClaimPhotoDataUrl('', driveId).then((dataUrl) => {
+      drivePhotoFetchInFlight.delete(cacheKey);
+      if (!dataUrl) return;
+      idbPutPhoto(cacheKey, dataUrl);
+      if (ent.source === 'standalone') {
+        const live = (state.claimEntries || []).find((c) => c.id === ent.entryId);
+        if (live) {
+          if (side === 'before') live.beforePhoto = dataUrl;
+          else live.afterPhoto = dataUrl;
+        }
+      } else if (ent.loggerId) {
+        const lg = (state.loggers || []).find((l) => l.id === ent.loggerId);
+        const rec = lg ? (lg.records || []).find((r) => r.id === ent.entryId) : null;
+        if (rec) {
+          if (side === 'before' && (!rec.faultPhotos || !rec.faultPhotos.length)) rec.faultPhotos = [dataUrl];
+          if (side === 'after' && (!rec.repairPhotos || !rec.repairPhotos.length)) rec.repairPhotos = [dataUrl];
+        }
+      }
+      if (currentView === 'claims') renderClaimsView();
+    }).catch(() => {
+      drivePhotoFetchInFlight.delete(cacheKey);
     });
   }
 
@@ -4046,10 +4226,12 @@
         : '—';
       const beforeHtml = ent.beforePhotoLocal
         ? `<img src="${ent.beforePhotoLocal}" alt="Foto Sebelum" data-open-lightbox="${escapeHtml(ent.beforePhotoLocal)}" data-lightbox-cap="SEBELUM — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
-        : `<div class="claim-photo-empty">${ent.beforePhotoDriveId ? '☁️ Tersimpan di Drive' : 'Tiada gambar'}</div>`;
+        : `<div class="claim-photo-empty">${ent.beforePhotoDriveId ? '⏳ Memuatkan foto dari Drive...' : 'Tiada gambar'}</div>`;
       const afterHtml = ent.afterPhotoLocal
         ? `<img src="${ent.afterPhotoLocal}" alt="Foto Selepas" data-open-lightbox="${escapeHtml(ent.afterPhotoLocal)}" data-lightbox-cap="SELEPAS — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
-        : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '☁️ Tersimpan di Drive' : 'Tiada gambar'}</div>`;
+        : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '⏳ Memuatkan foto dari Drive...' : 'Tiada gambar'}</div>`;
+      if (!ent.beforePhotoLocal && ent.beforePhotoDriveId) hydrateDrivePhotoForEntry(ent, 'before');
+      if (!ent.afterPhotoLocal && ent.afterPhotoDriveId) hydrateDrivePhotoForEntry(ent, 'after');
 
       const editBtn = ent.source === 'standalone'
         ? `<button class="btn btn-xs btn-secondary" data-edit-claim="${escapeHtml(ent.entryId)}" type="button">Edit / Foto</button>`
@@ -4123,8 +4305,30 @@
       document.getElementById('cSerialNo').value = existing.serialNo || '';
       document.getElementById('cDamageText').value = existing.damageText || '';
       renderClaimItemsPickerInto('cClaimItemsGrid', existing.claimItems || []);
-      if (existing.beforePhoto) pendingPhotos.claimBeforePhotos = [existing.beforePhoto];
-      if (existing.afterPhoto) pendingPhotos.claimAfterPhotos = [existing.afterPhoto];
+      const bLocal = existing.beforePhoto || photoVaultCache.get(`claim:${existing.id}:before`) || '';
+      const aLocal = existing.afterPhoto || photoVaultCache.get(`claim:${existing.id}:after`) || '';
+      if (bLocal) pendingPhotos.claimBeforePhotos = [bLocal];
+      else if (existing.beforePhotoDriveId) {
+        resolveClaimPhotoDataUrl('', existing.beforePhotoDriveId).then((url) => {
+          if (url && document.getElementById('cEntryId')?.value === existing.id && !pendingPhotos.claimBeforePhotos.length) {
+            idbPutPhoto(`claim:${existing.id}:before`, url);
+            existing.beforePhoto = url;
+            pendingPhotos.claimBeforePhotos = [url];
+            renderPhotoPreviews('claimBeforePhotos', 'cBeforePhotoPreview');
+          }
+        });
+      }
+      if (aLocal) pendingPhotos.claimAfterPhotos = [aLocal];
+      else if (existing.afterPhotoDriveId) {
+        resolveClaimPhotoDataUrl('', existing.afterPhotoDriveId).then((url) => {
+          if (url && document.getElementById('cEntryId')?.value === existing.id && !pendingPhotos.claimAfterPhotos.length) {
+            idbPutPhoto(`claim:${existing.id}:after`, url);
+            existing.afterPhoto = url;
+            pendingPhotos.claimAfterPhotos = [url];
+            renderPhotoPreviews('claimAfterPhotos', 'cAfterPhotoPreview');
+          }
+        });
+      }
     } else {
       document.getElementById('claimModalTitle').textContent = 'Isi Borang Tuntutan Claim Instrumen';
       document.getElementById('cDate').value = nowLocalInput().slice(0, 10);
@@ -4142,6 +4346,10 @@
 
   function handleClaimSubmit(e) {
     e.preventDefault();
+    if (activePhotoLoads > 0) {
+      showToast('⏳ Gambar masih sedang diproses, sila tunggu 1 saat dan tekan Simpan semula.', 'info');
+      return;
+    }
     const dateVal = document.getElementById('cDate').value.trim();
     const wilayahVal = document.getElementById('cWilayah').value.trim() || 'WTGH1';
     const rawDma = document.getElementById('cDmaComboInput').value.trim();
@@ -4195,6 +4403,10 @@
       state.claimEntries.unshift(entry);
     }
 
+    recentlySavedClaims.set(entry.id, Date.now());
+    idbPutPhoto(`claim:${entry.id}:before`, entry.beforePhoto);
+    idbPutPhoto(`claim:${entry.id}:after`, entry.afterPhoto);
+
     // Pastikan bulan baharu automatik kelihatan jika sedang tapis bulan lain
     const entMonth = getDateMonthKey(entry.date);
     if (claimViewMonthFilterVal !== 'all' && claimViewMonthFilterVal !== entMonth) {
@@ -4205,29 +4417,37 @@
 
     const cleanEntry = { ...entry, beforePhoto: '', afterPhoto: '' };
     delete cleanEntry._localOnly;
+    const savedId = entry.id;
+    const savedBefore = entry.beforePhoto;
+    const savedAfter = entry.afterPhoto;
+    const savedDma = entry.dmaId;
     autoPushSheet({ action: 'upsertClaimEntry', entry: cleanEntry }, { confirmToast: false }).then((pushed) => {
       if (pushed === true) {
-        entry._localOnly = false;
+        const liveEnt = (state.claimEntries || []).find((c) => c.id === savedId);
+        if (liveEnt) liveEnt._localOnly = false;
         saveState();
-        if ((entry.beforePhoto || entry.afterPhoto) && sheetConfig.url && navigator.onLine !== false) {
+        if ((savedBefore || savedAfter) && sheetConfig.url && navigator.onLine !== false) {
           fetch(sheetConfig.url, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({
               action: 'uploadStandaloneClaimPhotos',
               token: sheetConfig.token || '',
-              entryId: entry.id,
-              dmaId: entry.dmaId,
-              beforePhotoBase64: entry.beforePhoto || '',
-              afterPhotoBase64: entry.afterPhoto || '',
+              entryId: savedId,
+              dmaId: savedDma,
+              beforePhotoBase64: savedBefore || '',
+              afterPhotoBase64: savedAfter || '',
             }),
           })
             .then((r) => r.json())
             .then((resp) => {
               if (resp && resp.ok && (resp.beforePhotoDriveId || resp.afterPhotoDriveId)) {
-                if (resp.beforePhotoDriveId) entry.beforePhotoDriveId = resp.beforePhotoDriveId;
-                if (resp.afterPhotoDriveId) entry.afterPhotoDriveId = resp.afterPhotoDriveId;
-                saveState();
+                const target = (state.claimEntries || []).find((c) => c.id === savedId);
+                if (target) {
+                  if (resp.beforePhotoDriveId) target.beforePhotoDriveId = resp.beforePhotoDriveId;
+                  if (resp.afterPhotoDriveId) target.afterPhotoDriveId = resp.afterPhotoDriveId;
+                  saveState();
+                }
               }
             })
             .catch(() => {});
@@ -4253,6 +4473,8 @@
       `Rekod tuntutan untuk ${entry.dmaId} (${entry.date}) akan dipadam daripada senarai claim.`,
       () => {
         state.claimEntries = (state.claimEntries || []).filter((c) => c.id !== entryId);
+        idbDeletePhoto(`claim:${entryId}:before`);
+        idbDeletePhoto(`claim:${entryId}:after`);
         saveState();
         autoPushSheet({ action: 'deleteClaimEntry', entryId });
         renderAll();
@@ -5734,7 +5956,8 @@
     document.getElementById('fRecordId').value = '';
     const comboMenu = document.getElementById('fLoggerComboMenu');
     if (comboMenu) comboMenu.hidden = true;
-    pendingPhotos = { faultPhotos: [], repairPhotos: [] };
+    pendingPhotos.faultPhotos = [];
+    pendingPhotos.repairPhotos = [];
     populateLoggerSelect(presetLoggerId);
 
     const logger = state.loggers.find((l) => l.id === document.getElementById('fLoggerId').value);
@@ -6151,29 +6374,38 @@
   function handlePhotoInput(inputEl, targetKey, previewElId) {
     const files = Array.from(inputEl.files || []);
     if (!files.length) return;
+    if (!Array.isArray(pendingPhotos[targetKey])) pendingPhotos[targetKey] = [];
     files.forEach((file) => {
       if (!file.type.startsWith('image/')) return;
       if ((pendingPhotos[targetKey]?.length || 0) >= 4) {
         showToast('Maksimum 4 foto bagi setiap bahagian.', 'error');
         return;
       }
+      activePhotoLoads++;
+      const finishOne = () => { activePhotoLoads = Math.max(0, activePhotoLoads - 1); };
       const reader = new FileReader();
+      reader.onerror = finishOne;
       reader.onload = (ev) => {
         const img = new Image();
+        img.onerror = finishOne;
         img.onload = () => {
-          const maxDim = 900;
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width >= height) { height = Math.round((height * maxDim) / width); width = maxDim; }
-            else { width = Math.round((width * maxDim) / height); height = maxDim; }
+          try {
+            const maxDim = 900;
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              if (width >= height) { height = Math.round((height * maxDim) / width); width = maxDim; }
+              else { width = Math.round((width * maxDim) / height); height = maxDim; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+            pendingPhotos[targetKey].push(dataUrl);
+            renderPhotoPreviews(targetKey, previewElId);
+          } finally {
+            finishOne();
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-          pendingPhotos[targetKey].push(dataUrl);
-          renderPhotoPreviews(targetKey, previewElId);
         };
         img.src = ev.target.result;
       };
@@ -6331,7 +6563,7 @@
         'Kosongkan Data Contoh?',
         'Semua data contoh akan dipadam supaya anda boleh mula memasukkan data logger sebenar anda.',
         () => {
-          state = { isDemo: false, lastSaved: new Date().toISOString(), loggers: [] };
+          state = { isDemo: false, lastSaved: new Date().toISOString(), loggers: [], claimEntries: state.claimEntries || [] };
           saveState();
           renderAll();
           showToast('Data contoh telah dikosongkan.', 'success');
@@ -6395,7 +6627,7 @@
         'Padam Semua Maklumat Data Logger?',
         `AMARAN: Kesemua ${totalLoggers} data logger dan ${totalRecords} rekod pengambilan/kerosakan akan dipadam daripada aplikasi dan Google Sheets. (Senarai 803 rujukan DMA GIS kekal selamat). Tindakan ini tidak boleh diundur!`,
         async () => {
-          state = { isDemo: false, lastSaved: new Date().toISOString(), loggers: [] };
+          state = { isDemo: false, lastSaved: new Date().toISOString(), loggers: [], claimEntries: state.claimEntries || [] };
           selectedPinId = null;
           selectedStaffId = null;
           pendingSyncQueue = pendingSyncQueue.filter((q) => q.action === 'updateLiveGps' || q.action === 'stopLiveGps');
@@ -7168,6 +7400,7 @@
 
   populateDmaAutocomplete();
   enrichLoggersFromGisDb();
+  hydratePhotoVault();
   harvestKnownStaffNames();
   bindEvents();
   initBatteryMonitor();
