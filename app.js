@@ -3070,7 +3070,8 @@
     });
 
     document.getElementById('pageTitle').textContent = VIEW_META[viewName].title;
-    document.getElementById('pageSubtitle').textContent = VIEW_META[viewName].subtitle;
+    const subEl = document.getElementById('pageSubtitle');
+    if (subEl) subEl.textContent = '';
 
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
