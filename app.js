@@ -4564,7 +4564,7 @@
       document.getElementById(id).addEventListener('click', () => openFaultModal());
     });
     ['btnAddLoggerTop', 'btnAddLoggerLoc'].forEach((id) => {
-      document.getElementById(id).addEventListener('click', () => openLoggerModal());
+      document.getElementById(id)?.addEventListener('click', () => openLoggerModal());
     });
 
     // Role Switch (Technician Non-Admin / Admin PIN)
