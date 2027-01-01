@@ -5928,11 +5928,15 @@
 
   // Fault Form Modal
   function setFaultModalTab(idx) {
-    currentTabIndex = Math.max(0, Math.min(TAB_IDS.length - 1, idx));
+    // Tab 2 (Laporan Kerosakan & Pembaikan) hanya dibenarkan untuk Mod Admin (HARIZUL & SYAZWAN)
+    const allowedMax = isAdminMode ? (TAB_IDS.length - 1) : 0;
+    currentTabIndex = Math.max(0, Math.min(allowedMax, idx));
+    const tab2Btn = document.querySelector('.modal-tab[data-tab="tab-fault"]');
+    if (tab2Btn) tab2Btn.hidden = !isAdminMode;
     document.querySelectorAll('.modal-tab').forEach((t, i) => t.classList.toggle('active', i === currentTabIndex));
     document.querySelectorAll('.tab-panel').forEach((p, i) => p.classList.toggle('active', i === currentTabIndex));
-    document.getElementById('btnPrevTab').hidden = currentTabIndex === 0;
-    document.getElementById('btnNextTab').hidden = currentTabIndex === TAB_IDS.length - 1;
+    document.getElementById('btnPrevTab').hidden = !isAdminMode || currentTabIndex === 0;
+    document.getElementById('btnNextTab').hidden = !isAdminMode || currentTabIndex === TAB_IDS.length - 1;
     const formEl = document.getElementById('faultForm');
     if (formEl) formEl.scrollTop = 0;
   }
