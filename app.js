@@ -14,7 +14,7 @@
   const ADMIN_SESSION_KEY = 'loggertrack_my_admin_session_v1';
   const ADMIN_PIN_KEY = 'loggertrack_my_admin_pin_v1';
   const ADMIN_VERIFIED_KEY = 'loggertrack_my_admin_verified_v1';
-  const DEFAULT_ADMIN_PIN = '1234';
+  const DEFAULT_ADMIN_PIN = 'admin';
 
   const GPS_WORK_START_MIN = 8 * 60 + 30;  // 08:30 pagi MYT
   const GPS_WORK_END_MIN = 17 * 60 + 30;   // 05:30 petang MYT
@@ -2990,7 +2990,7 @@
   function getAdminPin() {
     try {
       const saved = localStorage.getItem(ADMIN_PIN_KEY);
-      if (saved && saved.trim().length >= 4) return saved.trim();
+      if (saved && saved.trim().length >= 4 && saved.trim() !== '1234') return saved.trim();
     } catch (e) { /* ignore */ }
     return DEFAULT_ADMIN_PIN;
   }

@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=47b" />
+  <link rel="stylesheet" href="styles.css?v=47c" />
 </head>
 <body>
   <div class="app-shell">
@@ -1226,12 +1226,12 @@
             <summary>🔑 Tukar PIN Pengesahan Admin (HARIZUL / SYAZWAN)</summary>
             <form id="adminChangePinForm" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
               <div class="form-group">
-                <label for="adminNewPinInput">PIN Baharu (min. 4 aksara)</label>
-                <input type="password" id="adminNewPinInput" inputmode="numeric" placeholder="cth: 7788" autocomplete="new-password" required />
+                <label for="adminNewPinInput">PIN / Kata Laluan Baharu (min. 4 aksara)</label>
+                <input type="password" id="adminNewPinInput" placeholder="Masukkan PIN / kata laluan baharu" autocomplete="new-password" required />
               </div>
               <div class="form-group">
-                <label for="adminConfirmPinInput">Sahkan PIN Baharu</label>
-                <input type="password" id="adminConfirmPinInput" inputmode="numeric" placeholder="Taip semula PIN baharu" autocomplete="new-password" required />
+                <label for="adminConfirmPinInput">Sahkan PIN / Kata Laluan Baharu</label>
+                <input type="password" id="adminConfirmPinInput" placeholder="Taip semula PIN baharu" autocomplete="new-password" required />
               </div>
               <button class="btn btn-sm btn-primary" type="submit">Simpan PIN Baharu</button>
             </form>
@@ -1275,9 +1275,9 @@
         </div>
 
         <div class="form-group" id="tpAdminPinBox" hidden style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#eff6ff;border:1px solid #93c5fd;">
-          <label for="tpAdminPinInput" style="color:#1e3a8a;">🔒 PIN Pengesahan Admin (HARIZUL / SYAZWAN) <span class="req">*</span></label>
-          <input type="password" id="tpAdminPinInput" inputmode="numeric" placeholder="Masukkan PIN Admin (sekali sahaja pada peranti ini)" autocomplete="off" />
-          <small class="form-hint" style="color:#1e40af;">Profil Admin dilindungi PIN supaya juruteknik lain tidak boleh menukar nama kepada HARIZUL atau SYAZWAN. Hanya perlu masukkan sekali pada peranti anda.</small>
+          <label for="tpAdminPinInput" style="color:#1e3a8a;">🔒 Kata Laluan / PIN Admin (HARIZUL / SYAZWAN) <span class="req">*</span></label>
+          <input type="password" id="tpAdminPinInput" placeholder="Masukkan kata laluan Admin (sekali sahaja pada peranti ini)" autocomplete="off" />
+          <small class="form-hint" style="color:#1e40af;">Profil Admin dilindungi kata laluan supaya juruteknik lain tidak boleh menukar nama kepada HARIZUL atau SYAZWAN. Hanya perlu masukkan sekali pada peranti anda.</small>
         </div>
 
         <div class="form-grid" style="gap:10px;margin-bottom:12px;">
@@ -1444,7 +1444,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-  <script src="dma-coordinates.js?v=47b"></script>
-  <script src="app.js?v=47b"></script>
+  <script src="dma-coordinates.js?v=47c"></script>
+  <script src="app.js?v=47c"></script>
 </body>
 </html>
