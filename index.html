@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46t" />
+  <link rel="stylesheet" href="styles.css?v=46u" />
 </head>
 <body>
   <div class="app-shell">
@@ -640,6 +640,45 @@
               <div class="table-scroll" id="repeatLoggersTable"></div>
             </div>
 
+            <!-- BQ Claim Totals & 1-Click Auto-Fill Official Excel Claim Form (Reports Only - Admin) -->
+            <div class="card ceo-card claim-report-card" id="claimReportCard">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">📋 Jumlah Claim &amp; Auto-Fill Borang Claim BQ (LAP/01/008/2024)</h2>
+                  <p class="card-desc">Ringkasan jumlah tuntutan (RM) mengikut 12 item BQ &amp; muat turun automatik Borang Claim Excel 12 tab lengkap dengan gambar Sebelum/Selepas</p>
+                </div>
+                <span class="badge badge-normal" id="claimGrandTotalBadge">RM 0.00</span>
+              </div>
+
+              <div class="claim-controls-bar no-print">
+                <div class="form-group">
+                  <label for="claimInterimInput">Bil. Interim</label>
+                  <input type="text" id="claimInterimInput" placeholder="cth: INTERIM 12 / DIS 2026" />
+                </div>
+                <div class="form-group">
+                  <label for="claimWilayahFilter">Wilayah (Tajuk Borang Claim)</label>
+                  <select id="claimWilayahFilter">
+                    <option value="all">Semua Wilayah (Tajuk: WILAYAH TENGAH 1)</option>
+                    <option value="WTGH1">WTGH1 — WILAYAH TENGAH 1</option>
+                    <option value="WTGH2">WTGH2 — WILAYAH TENGAH 2</option>
+                    <option value="W.Barat">W.Barat — WILAYAH BARAT</option>
+                    <option value="W.Selatan">W.Selatan — WILAYAH SELATAN</option>
+                    <option value="W.Utara">W.Utara — WILAYAH UTARA</option>
+                  </select>
+                </div>
+                <div class="form-group claim-export-col">
+                  <button class="btn btn-primary" id="btnDownloadClaimXlsx" type="button">📥 Muat Turun Borang Claim Excel (.xlsx)</button>
+                </div>
+              </div>
+
+              <div class="table-scroll" id="claimTotalsTableWrap"></div>
+
+              <details class="sheet-guide no-print" id="claimEntriesDetails" style="margin-top:12px;">
+                <summary id="claimEntriesSummary">Senarai Rekod Sedia Auto-Fill ke Borang Claim (0 item)</summary>
+                <div class="table-scroll" id="claimEntriesPreviewWrap" style="margin-top:10px;"></div>
+              </details>
+            </div>
+
             <!-- Print-only Signature Block -->
             <div class="print-only ceo-sign-row">
               <div class="ceo-sign-box">
@@ -887,7 +926,7 @@
             <input type="hidden" id="fLng" />
 
             <div class="form-group span-2">
-              <label>Lampiran Foto Kerosakan (pilihan)</label>
+              <label>Lampiran Foto Kerosakan / SEBELUM (untuk Borang Claim)</label>
               <div class="photo-uploader" data-photo-target="faultPhoto">
                 <input type="file" accept="image/*" class="photo-input" id="fFaultPhotoInput" />
                 <div class="photo-preview" id="fFaultPhotoPreview"></div>
@@ -924,8 +963,19 @@
             </div>
 
             <div class="form-group span-2">
+              <label>Komponen Diganti — Auto-Fill Borang Claim (boleh pilih lebih dari satu)</label>
+              <div class="claim-bq-grid" id="fClaimItemsGrid"></div>
+              <small class="form-hint">Tandakan komponen yang ditukar sahaja. Rekod &amp; gambar Sebelum/Selepas akan diisi automatik ke dalam tab Borang Claim Excel yang berkenaan.</small>
+            </div>
+
+            <div class="form-group span-2">
+              <label for="fClaimZoneName">Nama Kawasan / Zon Tapak (pilihan — untuk ruangan ZON borang claim)</label>
+              <input type="text" id="fClaimZoneName" placeholder="cth: BANDAR SIBER / RPT JELAPANG BARU (biarkan kosong untuk guna Wilayah berdaftar)" />
+            </div>
+
+            <div class="form-group span-2">
               <label for="fPartsReplaced">Alat Ganti / Komponen Ditukar</label>
-              <input type="text" id="fPartsReplaced" placeholder="cth: Bateri 12V 7Ah, Kad SD 32GB" />
+              <input type="text" id="fPartsReplaced" placeholder="cth: Main Bateri, SD Card" />
             </div>
 
             <div class="form-group span-2">
@@ -944,7 +994,7 @@
             </div>
 
             <div class="form-group span-2">
-              <label>Lampiran Foto Setelah Pembaikan (pilihan)</label>
+              <label>Lampiran Foto Setelah Pembaikan / SELEPAS (untuk Borang Claim)</label>
               <div class="photo-uploader" data-photo-target="repairPhoto">
                 <input type="file" accept="image/*" class="photo-input" id="fRepairPhotoInput" />
                 <div class="photo-preview" id="fRepairPhotoPreview"></div>
@@ -1225,7 +1275,8 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46t"></script>
-  <script src="app.js?v=46t"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
+  <script src="dma-coordinates.js?v=46u"></script>
+  <script src="app.js?v=46u"></script>
 </body>
 </html>

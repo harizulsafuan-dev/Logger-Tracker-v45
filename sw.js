@@ -1,5 +1,5 @@
-const CACHE_NAME = 'loggertrack-my-v46t';
-const ASSETS = ['./', './index.html', './styles.css', './dma-coordinates.js', './app.js', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'loggertrack-my-v46u';
+const ASSETS = ['./', './index.html', './styles.css', './dma-coordinates.js', './app.js', './manifest.json', './icon.svg', './logo-mas.jpeg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -62,6 +62,151 @@
     reports: { title: 'Laporan & Eksport Data', subtitle: 'Muat turun CSV/JSON, sandaran data dan cetakan laporan' },
   };
 
+  // 12 Item BQ Rasmi Borang Claim (LAP/01/008/2024 — Millenia Aqua Services Sdn. Bhd.)
+  // Nota: Harga unit (unitPrice) hanya dipaparkan dalam Laporan & Data (Admin) & Ruj. BQ Excel sahaja.
+  const BQ_CLAIM_ITEMS = [
+    {
+      id: 'bateri_transmitter',
+      sheetName: 'Bateri Transmitter',
+      bqCode: '6.2.(i)',
+      label: 'Bateri Transmitter',
+      defaultFaultLabel: 'PENUKARAN BATERI TRANSMITTER',
+      unitPrice: 450,
+      bqRef: 'Ruj. BQ :- Bil.6.2.(i)-(Membeli & Mengganti Bateri Transmitter)-RM450.00',
+    },
+    {
+      id: 'pcb_transmitter',
+      sheetName: 'PCB Transmitter',
+      bqCode: '6.2.(ii)',
+      label: 'PCB Transmitter',
+      defaultFaultLabel: 'PCB TRANSMETER',
+      unitPrice: 4100,
+      bqRef: 'Ruj. BQ :- Bil.6.2.(ii)-(Membeli & Mengganti PCB Transmitter)-RM4100.00',
+    },
+    {
+      id: 'remote_cable',
+      sheetName: 'Remote Cable',
+      bqCode: '6.2.(iii)',
+      label: 'Remote Cable',
+      defaultFaultLabel: 'REMOTE CABLE',
+      unitPrice: 3000,
+      bqRef: 'Ruj. BQ :- Bil.6.2.(iii)-(Membeli & Mengganti Remote Cable)-RM3000.00',
+    },
+    {
+      id: 'ultrasonic_transducer',
+      sheetName: 'Ultrasonic Transducer',
+      bqCode: '6.2.(iv)',
+      label: 'Ultrasonic Transducer',
+      defaultFaultLabel: 'ULTRASONIC TRANSDUCER',
+      unitPrice: 2800,
+      bqRef: 'Ruj. BQ :- Bil.6.2.(iv)-(Membeli & Mengganti Ultrasonic Transducer)-RM2800.00',
+    },
+    {
+      id: 'bateri_unit_kuasa',
+      sheetName: 'Bateri Unit Kuasa',
+      bqCode: '6.2.(v)',
+      label: 'Bateri Unit Kuasa',
+      defaultFaultLabel: 'PENUKARAN BATERI UNIT KUASA',
+      unitPrice: 1600,
+      bqRef: 'Ruj. BQ :- Bil.6.2.(v)-(Membeli & Mengganti Bateri Unit Kuasa)-RM1600.00',
+    },
+    {
+      id: 'sd_card',
+      sheetName: 'SD Card',
+      bqCode: '6.3.(i)',
+      label: 'SD Card',
+      defaultFaultLabel: 'SD CARD',
+      unitPrice: 200,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(i)-(Membeli & Mengganti SD Card)-RM200.00',
+    },
+    {
+      id: 'main_bateri',
+      sheetName: 'Main Bateri',
+      bqCode: '6.3.(ii)',
+      label: 'Main Bateri',
+      defaultFaultLabel: 'PENUKARAN BATERI',
+      unitPrice: 600,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(ii)-(Membeli & Mengganti Main Battery @ main & Auxilliary Battery)-RM600.00',
+    },
+    {
+      id: 'auxilliary_bateri',
+      sheetName: 'Auxilliary Bateri',
+      bqCode: '6.3.(iii)',
+      label: 'Auxilliary Bateri',
+      defaultFaultLabel: 'AUXILLIARY BATERI',
+      unitPrice: 180,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(iii)-(Membeli & Mengganti Auxilliary Battery)-RM180.00',
+    },
+    {
+      id: 'tranducer',
+      sheetName: 'Tranducer',
+      bqCode: '6.3.(iv)',
+      label: 'Tranducer / Signal Cable / Pulse Unit',
+      defaultFaultLabel: 'TRANDUCER',
+      unitPrice: 800,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(iv)-(Membeli & Mengganti Transducer/Signal Cable/Pulse Unit)-RM800.00',
+    },
+    {
+      id: 'modem_module',
+      sheetName: 'Modem Module',
+      bqCode: '6.3.(v)',
+      label: 'Modem Module',
+      defaultFaultLabel: 'MODEM MODULE',
+      unitPrice: 1500,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(v)-(Membeli & Mengganti Modem Module)-RM1500.00',
+    },
+    {
+      id: 'pcb',
+      sheetName: 'PCB',
+      bqCode: '6.3.(vi)',
+      label: 'PCB',
+      defaultFaultLabel: 'PENUKARAN PCB',
+      unitPrice: 2200,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(vi)-(Membeli & Mengganti PCB)-RM2200.00',
+    },
+    {
+      id: 'digital',
+      sheetName: 'Digital',
+      bqCode: '6.3.(vii)',
+      label: 'Digital / Comm. Connector',
+      defaultFaultLabel: 'DIGITAL CONNECTOR',
+      unitPrice: 300,
+      bqRef: 'Ruj. BQ :- Bil.6.3.(vii)-(Membeli & Mengganti Digital/Communication Connector)-RM300.00',
+    },
+  ];
+
+  const BQ_CLAIM_BY_ID = Object.fromEntries(BQ_CLAIM_ITEMS.map((item) => [item.id, item]));
+
+  const CLAIM_WILAYAH_TITLES = {
+    all: 'WILAYAH TENGAH 1',
+    WTGH1: 'WILAYAH TENGAH 1',
+    WTGH2: 'WILAYAH TENGAH 2',
+    'W.Barat': 'WILAYAH BARAT',
+    'W.Selatan': 'WILAYAH SELATAN',
+    'W.Utara': 'WILAYAH UTARA',
+  };
+
+  function normalizeClaimItems(raw) {
+    const arr = Array.isArray(raw)
+      ? raw
+      : (typeof raw === 'string' && raw.trim() ? raw.split(/[;,]+/) : []);
+    const seen = new Set();
+    const out = [];
+    arr.forEach((v) => {
+      const k = String(v || '').trim();
+      if (k && BQ_CLAIM_BY_ID[k] && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    });
+    return out;
+  }
+
+  function formatRm(amount) {
+    const num = Number(amount) || 0;
+    return `RM ${num.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
   function createDemoState() {
     return {
       isDemo: true,
@@ -1145,6 +1290,39 @@
       }
 
       if (Array.isArray(data.loggers) && (data.loggers.length > 0 || !silent)) {
+        // Kekalkan foto tempatan (dan data claim tempatan jika Apps Script belum dikemaskini) mengikut ID rekod
+        const localRecMap = new Map();
+        (state.loggers || []).forEach((l) => {
+          (l.records || []).forEach((r) => {
+            if (r && r.id) localRecMap.set(r.id, r);
+          });
+        });
+        data.loggers.forEach((l) => {
+          (l.records || []).forEach((r) => {
+            r.claimItems = normalizeClaimItems(r.claimItems);
+            const prev = localRecMap.get(r.id);
+            if (prev) {
+              if ((!r.faultPhotos || !r.faultPhotos.length) && Array.isArray(prev.faultPhotos) && prev.faultPhotos.length) {
+                r.faultPhotos = [...prev.faultPhotos];
+              }
+              if ((!r.repairPhotos || !r.repairPhotos.length) && Array.isArray(prev.repairPhotos) && prev.repairPhotos.length) {
+                r.repairPhotos = [...prev.repairPhotos];
+              }
+              if (!r.claimItems.length && Array.isArray(prev.claimItems) && prev.claimItems.length) {
+                r.claimItems = normalizeClaimItems(prev.claimItems);
+              }
+              if (!r.claimZoneName && prev.claimZoneName) {
+                r.claimZoneName = prev.claimZoneName;
+              }
+              if (!r.beforePhotoDriveId && prev.beforePhotoDriveId) {
+                r.beforePhotoDriveId = prev.beforePhotoDriveId;
+              }
+              if (!r.afterPhotoDriveId && prev.afterPhotoDriveId) {
+                r.afterPhotoDriveId = prev.afterPhotoDriveId;
+              }
+            }
+          });
+        });
         normalizeLoggersDates(data.loggers);
         checkNewRetrievalsForHarizul(data.loggers, false);
         state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers };
@@ -3549,6 +3727,527 @@
   }
 
   let reportMonthFilter = 'all';
+  let claimWilayahFilterVal = 'all';
+  let claimLogoCacheBase64 = null;
+
+  function renderClaimItemsPicker(selectedIds = []) {
+    const grid = document.getElementById('fClaimItemsGrid');
+    if (!grid) return;
+    const selSet = new Set(normalizeClaimItems(selectedIds));
+    grid.innerHTML = BQ_CLAIM_ITEMS.map((item) => {
+      const checked = selSet.has(item.id);
+      return `
+        <label class="claim-bq-opt${checked ? ' is-checked' : ''}">
+          <input type="checkbox" class="claim-bq-checkbox" value="${escapeHtml(item.id)}" ${checked ? 'checked' : ''} />
+          <span>
+            <span class="claim-bq-code">BQ ${escapeHtml(item.bqCode)}</span>
+            <span class="claim-bq-name">${escapeHtml(item.label)}</span>
+          </span>
+        </label>
+      `;
+    }).join('');
+  }
+
+  function getSelectedClaimItemIds() {
+    return Array.from(document.querySelectorAll('#fClaimItemsGrid .claim-bq-checkbox:checked'))
+      .map((cb) => cb.value)
+      .filter((id) => Boolean(BQ_CLAIM_BY_ID[id]));
+  }
+
+  function syncPartsReplacedFromClaimItems() {
+    const selected = getSelectedClaimItemIds();
+    const partsEl = document.getElementById('fPartsReplaced');
+    if (!partsEl) return;
+    const labels = selected.map((id) => BQ_CLAIM_BY_ID[id].sheetName);
+    partsEl.value = labels.join(', ');
+  }
+
+  function getClaimEntriesForScope(scopedList) {
+    const entries = [];
+    (scopedList || []).forEach(({ logger, rec }) => {
+      const regionName = (rec.locationName || logger.location?.name || '').trim();
+      if (claimWilayahFilterVal !== 'all') {
+        const regUp = regionName.toUpperCase();
+        const loggerRegUp = String(logger.location?.name || '').trim().toUpperCase();
+        const targetUp = claimWilayahFilterVal.toUpperCase();
+        if (regUp !== targetUp && loggerRegUp !== targetUp) return;
+      }
+      const items = normalizeClaimItems(rec.claimItems);
+      if (!items.length) return;
+      const dateRaw = rec.repairDate || rec.retrievalDate || rec.faultDate || rec.createdAt || '';
+      const dateMs = parseDateTimeMs(dateRaw);
+      const dateObj = Number.isNaN(dateMs) ? null : new Date(dateMs);
+      const dmaCode = (rec.dmaId || logger.id || '').trim().toUpperCase();
+      const zoneExtra = (rec.claimZoneName || '').trim().toUpperCase();
+      const fallbackLoc = regionName && regionName.toUpperCase() !== dmaCode ? regionName.toUpperCase() : '';
+      const zoneText = zoneExtra
+        ? (zoneExtra.startsWith(dmaCode) ? zoneExtra : `${dmaCode} ${zoneExtra}`.trim())
+        : (fallbackLoc ? `${dmaCode} ${fallbackLoc}`.trim() : dmaCode);
+      const sn = (rec.loggerUnitId || logger.serialNo || '').trim();
+      const beforePhotoLocal = (Array.isArray(rec.faultPhotos) && rec.faultPhotos[0]) ? rec.faultPhotos[0] : '';
+      const afterPhotoLocal = (Array.isArray(rec.repairPhotos) && rec.repairPhotos[0]) ? rec.repairPhotos[0] : '';
+
+      items.forEach((bqId) => {
+        const bq = BQ_CLAIM_BY_ID[bqId];
+        if (!bq) return;
+        entries.push({
+          logger,
+          rec,
+          bqId,
+          bq,
+          dateRaw,
+          dateMs: Number.isNaN(dateMs) ? 0 : dateMs,
+          dateObj,
+          dmaCode,
+          zoneText,
+          sn,
+          damageText: bq.defaultFaultLabel || (rec.faultType || bq.sheetName).toUpperCase(),
+          beforePhotoLocal,
+          afterPhotoLocal,
+          beforePhotoDriveId: rec.beforePhotoDriveId || '',
+          afterPhotoDriveId: rec.afterPhotoDriveId || '',
+        });
+      });
+    });
+    entries.sort((a, b) => a.dateMs - b.dateMs);
+    return entries;
+  }
+
+  function renderClaimReportSection(scopedList) {
+    const tableWrap = document.getElementById('claimTotalsTableWrap');
+    const previewWrap = document.getElementById('claimEntriesPreviewWrap');
+    const summaryEl = document.getElementById('claimEntriesSummary');
+    const badgeEl = document.getElementById('claimGrandTotalBadge');
+    const wilayahSel = document.getElementById('claimWilayahFilter');
+    if (wilayahSel && wilayahSel.value !== claimWilayahFilterVal) {
+      wilayahSel.value = claimWilayahFilterVal;
+    }
+    if (!tableWrap) return;
+
+    const entries = getClaimEntriesForScope(scopedList);
+    const countsByBq = new Map(BQ_CLAIM_ITEMS.map((item) => [item.id, 0]));
+    entries.forEach((e) => {
+      countsByBq.set(e.bqId, (countsByBq.get(e.bqId) || 0) + 1);
+    });
+
+    let grandTotal = 0;
+    let totalQty = 0;
+    const rowsHtml = BQ_CLAIM_ITEMS.map((item) => {
+      const qty = countsByBq.get(item.id) || 0;
+      const subtotal = qty * item.unitPrice;
+      grandTotal += subtotal;
+      totalQty += qty;
+      return `
+        <tr>
+          <td><span class="logger-code">${escapeHtml(item.bqCode)}</span></td>
+          <td><strong>${escapeHtml(item.sheetName)}</strong></td>
+          <td style="text-align:right;">${escapeHtml(formatRm(item.unitPrice))}</td>
+          <td style="text-align:center;"><span class="claim-qty-pill${qty > 0 ? ' has-qty' : ''}">${qty}</span></td>
+          <td style="text-align:right;font-weight:${qty > 0 ? '700' : '500'};color:${qty > 0 ? '#1d4ed8' : 'var(--text-subtle)'};">${escapeHtml(formatRm(subtotal))}</td>
+        </tr>
+      `;
+    }).join('');
+
+    tableWrap.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Bil. BQ</th>
+            <th>Tab / Komponen Claim</th>
+            <th style="text-align:right;">Harga Unit (RM)</th>
+            <th style="text-align:center;">Kuantiti</th>
+            <th style="text-align:right;">Jumlah (RM)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="claim-total-row">
+            <td colspan="3">JUMLAH KESELURUHAN TUNTUTAN (${totalQty} item)</td>
+            <td style="text-align:center;">${totalQty}</td>
+            <td style="text-align:right;">${escapeHtml(formatRm(grandTotal))}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    if (badgeEl) {
+      badgeEl.textContent = `${formatRm(grandTotal)} (${totalQty} item)`;
+    }
+    if (summaryEl) {
+      summaryEl.textContent = `Senarai Rekod Sedia Auto-Fill ke Borang Claim (${entries.length} item)`;
+    }
+    if (previewWrap) {
+      if (entries.length === 0) {
+        previewWrap.innerHTML = '<div class="empty-state" style="padding:16px;"><span>Tiada rekod dengan komponen BQ ditandakan dalam tempoh/wilayah ini. Tandakan komponen diganti pada Langkah 2 borang pembaikan untuk auto-fill ke Borang Claim.</span></div>';
+      } else {
+        previewWrap.innerHTML = `
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tarikh</th>
+                <th>Zon / DMA</th>
+                <th>SN</th>
+                <th>Tab BQ</th>
+                <th>Jenis Kerosakan</th>
+                <th style="text-align:center;">Foto Sebelum</th>
+                <th style="text-align:center;">Foto Selepas</th>
+                <th class="no-print">Tindakan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map((ent) => {
+                const dStr = ent.dateObj
+                  ? `${String(ent.dateObj.getDate()).padStart(2, '0')}/${String(ent.dateObj.getMonth() + 1).padStart(2, '0')}/${String(ent.dateObj.getFullYear()).slice(-2)}`
+                  : '—';
+                const hasBefore = Boolean(ent.beforePhotoLocal || ent.beforePhotoDriveId);
+                const hasAfter = Boolean(ent.afterPhotoLocal || ent.afterPhotoDriveId);
+                return `
+                  <tr>
+                    <td>${escapeHtml(dStr)}</td>
+                    <td><strong>${escapeHtml(ent.zoneText)}</strong></td>
+                    <td>${escapeHtml(ent.sn || '—')}</td>
+                    <td><span class="chip chip-info">${escapeHtml(ent.bq.sheetName)}</span></td>
+                    <td>${escapeHtml(ent.damageText)}</td>
+                    <td style="text-align:center;font-weight:700;color:${hasBefore ? '#047857' : '#94a3b8'};">${hasBefore ? '✓ Ada' : '—'}</td>
+                    <td style="text-align:center;font-weight:700;color:${hasAfter ? '#047857' : '#94a3b8'};">${hasAfter ? '✓ Ada' : '—'}</td>
+                    <td class="no-print">
+                      <button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.rec.id)}" data-logger-id="${escapeHtml(ent.logger.id)}" data-open-tab="1" type="button">Edit / Foto</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+  }
+
+  async function loadClaimLogoBase64() {
+    if (claimLogoCacheBase64) return claimLogoCacheBase64;
+    try {
+      const res = await fetch('./logo-mas.jpeg');
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      claimLogoCacheBase64 = String(dataUrl || '');
+      return claimLogoCacheBase64;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function resolveClaimPhotoDataUrl(localDataUrl, driveFileId) {
+    if (localDataUrl && String(localDataUrl).startsWith('data:image/')) {
+      return localDataUrl;
+    }
+    if (!driveFileId || !sheetConfig.url) return null;
+    try {
+      const sep = sheetConfig.url.includes('?') ? '&' : '?';
+      const tok = sheetConfig.token ? `&token=${encodeURIComponent(sheetConfig.token)}` : '';
+      const url = `${sheetConfig.url}${sep}action=getPhotoBase64&fileId=${encodeURIComponent(driveFileId)}${tok}`;
+      const res = await fetch(url, { method: 'GET' });
+      const data = await res.json();
+      if (data && data.ok && data.dataUrl) return data.dataUrl;
+    } catch (err) { /* ignore */ }
+    return null;
+  }
+
+  function parseDataUrlExtension(dataUrl) {
+    if (!dataUrl) return 'jpeg';
+    if (dataUrl.startsWith('data:image/png')) return 'png';
+    return 'jpeg';
+  }
+
+  async function exportClaimWorkbookXlsx() {
+    if (!isAdminMode) {
+      showToast('Muat turun Borang Claim hanya dibenarkan dalam Mod Admin.', 'error');
+      return;
+    }
+    if (typeof window.ExcelJS === 'undefined') {
+      showToast('Pustaka ExcelJS belum dimuatkan. Sila pastikan sambungan internet aktif dan segar semula halaman.', 'error');
+      return;
+    }
+
+    const btn = document.getElementById('btnDownloadClaimXlsx');
+    const origText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Menjana Borang Claim Excel...';
+    }
+
+    try {
+      const allList = getAllFaultRecords();
+      const scopedList = reportMonthFilter === 'all'
+        ? allList
+        : allList.filter(({ rec }) => getRecordMonthKey(rec) === reportMonthFilter);
+      const entries = getClaimEntriesForScope(scopedList);
+
+      const interimText = (document.getElementById('claimInterimInput')?.value || '').trim();
+      const wilayahTitle = CLAIM_WILAYAH_TITLES[claimWilayahFilterVal] || 'WILAYAH TENGAH 1';
+
+      const wb = new window.ExcelJS.Workbook();
+      wb.creator = 'LoggerTrack MY — Millenia Aqua Services Sdn. Bhd.';
+      wb.created = new Date();
+
+      const logoDataUrl = await loadClaimLogoBase64();
+      const logoImgId = logoDataUrl
+        ? wb.addImage({ base64: logoDataUrl, extension: 'jpeg' })
+        : null;
+
+      // Pra-muat semua foto Sebelum/Selepas secara teratur (termasuk foto dari Google Drive jika lintas peranti)
+      const photoCache = new Map();
+      for (const ent of entries) {
+        const bKey = `b:${ent.rec.id}`;
+        if (!photoCache.has(bKey)) {
+          photoCache.set(bKey, await resolveClaimPhotoDataUrl(ent.beforePhotoLocal, ent.beforePhotoDriveId));
+        }
+        const aKey = `a:${ent.rec.id}`;
+        if (!photoCache.has(aKey)) {
+          photoCache.set(aKey, await resolveClaimPhotoDataUrl(ent.afterPhotoLocal, ent.afterPhotoDriveId));
+        }
+      }
+
+      const colWidths = [11.6, 8.7, 3.3, 9.7, 25.4, 8.7, 8.7, 12.4, 9.0, 13.7, 13.7, 9.7, 10.3, 8.7, 8.7];
+      const thinSide = { style: 'thin', color: { argb: 'FF000000' } };
+      const allThin = { top: thinSide, left: thinSide, bottom: thinSide, right: thinSide };
+
+      const applyBoxBorder = (ws, r1, c1, r2, c2) => {
+        for (let r = r1; r <= r2; r++) {
+          for (let c = c1; c <= c2; c++) {
+            const cell = ws.getCell(r, c);
+            const cur = cell.border ? { ...cell.border } : {};
+            if (r === r1) cur.top = thinSide;
+            if (r === r2) cur.bottom = thinSide;
+            if (c === c1) cur.left = thinSide;
+            if (c === c2) cur.right = thinSide;
+            cell.border = cur;
+          }
+        }
+      };
+
+      BQ_CLAIM_ITEMS.forEach((bq) => {
+        const ws = wb.addWorksheet(bq.sheetName, {
+          pageSetup: {
+            paperSize: 9,
+            orientation: 'portrait',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 0,
+            margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.2, footer: 0.2 },
+          },
+        });
+
+        colWidths.forEach((w, idx) => { ws.getColumn(idx + 1).width = w; });
+
+        // Header Rasmi (Baris 1 - 15)
+        for (let r = 1; r <= 7; r++) ws.getRow(r).height = 13;
+        ws.getRow(8).height = 34.15;
+        ws.getRow(9).height = 16.5;
+        ws.getRow(10).height = 14;
+        ws.getRow(11).height = 20;
+        ws.getRow(12).height = 14;
+        ws.getRow(13).height = 19;
+        ws.getRow(14).height = 22;
+        ws.getRow(15).height = 12;
+
+        if (logoImgId !== null) {
+          ws.addImage(logoImgId, {
+            tl: { col: 5.5, row: 0.1 },
+            ext: { width: 175, height: 84 },
+          });
+        }
+
+        ws.mergeCells('A6:O7');
+        const cComp = ws.getCell('A6');
+        cComp.value = 'MILLENIA AQUA SERVICES SDN. BHD.';
+        cComp.font = { name: 'Calibri', size: 14, bold: true };
+        cComp.alignment = { horizontal: 'center', vertical: 'middle' };
+
+        ws.mergeCells('A8:O8');
+        const cProj = ws.getCell('A8');
+        cProj.value = 'MELAKSANAKAN PROJEK MENGAWAL DAN MENGURANGKAN KADAR KEHILANGAN AIR TIDAK BERHASIL (NRW) DI LEMBAGA AIR PERAK UNTUK TEMPOH DUA (2) TAHUN';
+        cProj.font = { name: 'Calibri', size: 11, bold: true };
+        cProj.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+        ws.mergeCells('A9:O9');
+        const cContract = ws.getCell('A9');
+        cContract.value = 'LAP/01/008/2024';
+        cContract.font = { name: 'Calibri', size: 11, bold: true };
+        cContract.alignment = { horizontal: 'center', vertical: 'middle' };
+
+        ws.mergeCells('A11:O11');
+        const cTitle = ws.getCell('A11');
+        cTitle.value = `LAPORAN BERGAMBAR KERJA PENGGANTIAN INSTRUMENT - ${wilayahTitle}`;
+        cTitle.font = { name: 'Calibri', size: 11, bold: true };
+        cTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+        cTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF9DC3E6' } };
+        applyBoxBorder(ws, 11, 1, 11, 15);
+
+        ws.mergeCells('A13:B13');
+        const cIntLbl = ws.getCell('A13');
+        cIntLbl.value = 'BIL - INTERIM:';
+        cIntLbl.font = { name: 'Calibri', size: 11, bold: true };
+        cIntLbl.alignment = { horizontal: 'left', vertical: 'middle' };
+
+        ws.mergeCells('C13:F13');
+        const cIntVal = ws.getCell('C13');
+        cIntVal.value = interimText;
+        cIntVal.font = { name: 'Calibri', size: 11, bold: true };
+        cIntVal.alignment = { horizontal: 'left', vertical: 'middle' };
+
+        ws.mergeCells('A14:O14');
+        const cBq = ws.getCell('A14');
+        cBq.value = bq.bqRef;
+        cBq.font = { name: 'Calibri', size: 11, bold: true };
+        cBq.alignment = { horizontal: 'left', vertical: 'middle' };
+
+        // Blok 11 Baris Berulang (Mula Baris 16: 1 baris header + 10 baris data/foto)
+        const sheetEntries = entries.filter((e) => e.bqId === bq.id);
+        const totalBlocks = Math.max(sheetEntries.length, 3);
+
+        for (let bIdx = 0; bIdx < totalBlocks; bIdx++) {
+          const r = 16 + bIdx * 11;
+          const ent = sheetEntries[bIdx] || null;
+
+          ws.getRow(r).height = 24;
+          for (let dr = 1; dr <= 10; dr++) {
+            ws.getRow(r + dr).height = dr <= 2 ? 22.9 : 19.2;
+          }
+
+          // Baris Header Blok
+          ws.mergeCells(r, 2, r, 5);
+          ws.mergeCells(r, 6, r, 10);
+          ws.mergeCells(r, 11, r, 15);
+          const hdrCells = [
+            { col: 1, text: 'TARIKH' },
+            { col: 2, text: 'KETERANGAN' },
+            { col: 6, text: 'SEBELUM' },
+            { col: 11, text: 'SELEPAS' },
+          ];
+          hdrCells.forEach((h) => {
+            const cell = ws.getCell(r, h.col);
+            cell.value = h.text;
+            cell.font = { name: 'Calibri', size: 11, bold: true };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB4C7E7' } };
+          });
+          for (let c = 1; c <= 15; c++) {
+            const cell = ws.getCell(r, c);
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB4C7E7' } };
+            cell.border = allThin;
+          }
+
+          // Panel TARIKH (A{r+1}:A{r+10})
+          ws.mergeCells(r + 1, 1, r + 10, 1);
+          const cDate = ws.getCell(r + 1, 1);
+          if (ent && ent.dateObj) {
+            cDate.value = new Date(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate());
+            cDate.numFmt = 'dd/mm/yy';
+          }
+          cDate.font = { name: 'Calibri', size: 11, bold: true };
+          cDate.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          // Panel KETERANGAN (B{r+1}:E{r+10})
+          ws.getCell(r + 1, 2).value = 'ZON:';
+          ws.getCell(r + 1, 2).font = { name: 'Calibri', size: 11, bold: true };
+          ws.getCell(r + 1, 2).alignment = { horizontal: 'left', vertical: 'top' };
+
+          ws.mergeCells(r + 1, 4, r + 2, 5);
+          const cZone = ws.getCell(r + 1, 4);
+          cZone.value = ent ? ent.zoneText : '';
+          cZone.font = { name: 'Calibri', size: 11, bold: true };
+          cZone.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+          ws.getCell(r + 3, 2).value = 'SN :';
+          ws.getCell(r + 3, 2).font = { name: 'Calibri', size: 11, bold: true };
+          ws.getCell(r + 3, 2).alignment = { horizontal: 'left', vertical: 'middle' };
+
+          ws.mergeCells(r + 3, 4, r + 3, 5);
+          const cSn = ws.getCell(r + 3, 4);
+          cSn.value = ent ? ent.sn : '';
+          cSn.font = { name: 'Calibri', size: 11, bold: true };
+          cSn.alignment = { horizontal: 'left', vertical: 'middle' };
+
+          ws.mergeCells(r + 5, 2, r + 5, 5);
+          const cDmgLbl = ws.getCell(r + 5, 2);
+          cDmgLbl.value = 'JENIS KEROSAKAN:';
+          cDmgLbl.font = { name: 'Calibri', size: 11, bold: true };
+          cDmgLbl.alignment = { horizontal: 'left', vertical: 'middle' };
+
+          ws.mergeCells(r + 6, 4, r + 8, 5);
+          const cDmgVal = ws.getCell(r + 6, 4);
+          cDmgVal.value = ent ? ent.damageText : '';
+          cDmgVal.font = { name: 'Calibri', size: 11, bold: true };
+          cDmgVal.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+          // Panel SEBELUM (F{r+1}:J{r+10}) & SELEPAS (K{r+1}:O{r+10})
+          ws.mergeCells(r + 1, 6, r + 10, 10);
+          ws.mergeCells(r + 1, 11, r + 10, 15);
+
+          applyBoxBorder(ws, r + 1, 1, r + 10, 1);
+          applyBoxBorder(ws, r + 1, 2, r + 10, 5);
+          applyBoxBorder(ws, r + 1, 6, r + 10, 10);
+          applyBoxBorder(ws, r + 1, 11, r + 10, 15);
+
+          if (ent) {
+            const bData = photoCache.get(`b:${ent.rec.id}`);
+            if (bData) {
+              const imgId = wb.addImage({ base64: bData, extension: parseDataUrlExtension(bData) });
+              ws.addImage(imgId, {
+                tl: { col: 5.12, row: r + 0.15 },
+                br: { col: 9.88, row: r + 9.85 },
+                editAs: 'oneCell',
+              });
+            }
+            const aData = photoCache.get(`a:${ent.rec.id}`);
+            if (aData) {
+              const imgId = wb.addImage({ base64: aData, extension: parseDataUrlExtension(aData) });
+              ws.addImage(imgId, {
+                tl: { col: 10.12, row: r + 0.15 },
+                br: { col: 14.88, row: r + 9.85 },
+                editAs: 'oneCell',
+              });
+            }
+          }
+        }
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const monthSlug = reportMonthFilter === 'all' ? 'SEMUA' : reportMonthFilter;
+      const interimSlug = interimText ? interimText.replace(/[^A-Za-z0-9_-]+/g, '_') : 'DRAFT';
+      a.href = url;
+      a.download = `FOTO_CLAIM_INSTRUMEN_${interimSlug}_${monthSlug}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+      showToast(
+        entries.length
+          ? `✓ Borang Claim Excel berjaya dimuat turun (${entries.length} item diisi automatik)!`
+          : '✓ Templat Borang Claim Excel 12 tab dimuat turun (tiada item BQ ditandakan bagi tempoh ini).',
+        'success'
+      );
+    } catch (err) {
+      showToast(`Gagal menjana Borang Claim Excel: ${err.message}`, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+  }
 
   function getRecordMonthKey(rec) {
     const raw = rec.retrievalDate || rec.faultDate || rec.createdAt;
@@ -3912,6 +4611,9 @@
         `;
       }
     }
+
+    // 4. BQ Claim Totals & 1-Click Auto-Fill Excel Claim Form (Reports Only - Admin)
+    renderClaimReportSection(scopedList);
 
     // 1. Monthly Overall Report (shows all months or selected month)
     const mWrap = document.getElementById('monthlyReportTable');
@@ -4394,6 +5096,9 @@
       document.getElementById('fRepairDate').value = toLocalInputValue(existing.repairDate);
       document.getElementById('fRepairedBy').value = existing.repairedBy || '';
       document.getElementById('fRepairAction').value = existing.repairAction || '';
+      renderClaimItemsPicker(existing.claimItems || []);
+      const czEl = document.getElementById('fClaimZoneName');
+      if (czEl) czEl.value = existing.claimZoneName || '';
       document.getElementById('fPartsReplaced').value = existing.partsReplaced || '';
       document.getElementById('fPostReading').value = existing.postReadingValue || '';
       document.getElementById('fPostInterval').value = existing.postInterval || '';
@@ -4405,6 +5110,9 @@
       };
     } else {
       document.getElementById('faultModalTitle').textContent = 'Laporan Pengambilan Data Logger Terkini';
+      renderClaimItemsPicker([]);
+      const czEl = document.getElementById('fClaimZoneName');
+      if (czEl) czEl.value = '';
       const comboIn = document.getElementById('fLoggerComboInput');
       if (comboIn) comboIn.disabled = false;
       document.getElementById('fUnitRemoved').value = 'diambil';
@@ -4530,10 +5238,14 @@
       repairDate: repairDateVal,
       repairedBy: document.getElementById('fRepairedBy').value.trim(),
       repairAction: document.getElementById('fRepairAction').value.trim(),
+      claimItems: getSelectedClaimItemIds(),
+      claimZoneName: (document.getElementById('fClaimZoneName')?.value || '').trim(),
       partsReplaced: document.getElementById('fPartsReplaced').value.trim(),
       postReadingValue: document.getElementById('fPostReading').value.trim(),
       postInterval: document.getElementById('fPostInterval').value.trim(),
       repairNotes: document.getElementById('fRepairNotes').value.trim(),
+      beforePhotoDriveId: existingRecordForStatus?.beforePhotoDriveId || '',
+      afterPhotoDriveId: existingRecordForStatus?.afterPhotoDriveId || '',
 
       faultPhotos: [...pendingPhotos.faultPhotos],
       repairPhotos: [...pendingPhotos.repairPhotos],
@@ -4570,12 +5282,39 @@
     } else {
       checkNewRetrievalsForHarizul(state.loggers, false);
     }
-    autoPushSheet({
+    const syncPayload = {
       action: 'upsertRecord',
       dmaId: logger.id,
       logger: stripPhotosForSheet(logger),
       record: stripPhotosForSheet(recordData),
-    }, { confirmToast: true });
+    };
+    autoPushSheet(syncPayload, { confirmToast: true }).then((pushed) => {
+      // Jika ada komponen claim + foto Sebelum/Selepas & dalam talian, muat naik foto secara latar ke Google Drive (untuk eksport Excel lintas peranti)
+      const hasClaimPhotos = recordData.claimItems.length > 0 && (recordData.faultPhotos.length > 0 || recordData.repairPhotos.length > 0);
+      if (pushed === true && hasClaimPhotos && sheetConfig.url && navigator.onLine !== false) {
+        fetch(sheetConfig.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'uploadClaimPhotos',
+            token: sheetConfig.token || '',
+            dmaId: logger.id,
+            recordId: recordData.id,
+            beforePhotoBase64: recordData.faultPhotos[0] || '',
+            afterPhotoBase64: recordData.repairPhotos[0] || '',
+          }),
+        })
+          .then((r) => r.json())
+          .then((resp) => {
+            if (resp && resp.ok && (resp.beforePhotoDriveId || resp.afterPhotoDriveId)) {
+              if (resp.beforePhotoDriveId) recordData.beforePhotoDriveId = resp.beforePhotoDriveId;
+              if (resp.afterPhotoDriveId) recordData.afterPhotoDriveId = resp.afterPhotoDriveId;
+              saveState();
+            }
+          })
+          .catch(() => { /* fallback tempatan kekal selamat */ });
+      }
+    });
     hideModal('faultModal');
     renderAll();
     if (!document.getElementById('detailModal').hidden) openLoggerDetail(logger.id);
@@ -5416,6 +6155,17 @@
     document.getElementById('reportMonthFilter')?.addEventListener('change', (e) => {
       reportMonthFilter = e.target.value || 'all';
       renderReports();
+    });
+    document.getElementById('claimWilayahFilter')?.addEventListener('change', (e) => {
+      claimWilayahFilterVal = e.target.value || 'all';
+      renderReports();
+    });
+    document.getElementById('btnDownloadClaimXlsx')?.addEventListener('click', exportClaimWorkbookXlsx);
+    document.getElementById('fClaimItemsGrid')?.addEventListener('change', (e) => {
+      if (!e.target.classList.contains('claim-bq-checkbox')) return;
+      const lbl = e.target.closest('.claim-bq-opt');
+      if (lbl) lbl.classList.toggle('is-checked', e.target.checked);
+      syncPartsReplacedFromClaimItems();
     });
 
     document.getElementById('btnPrintReport').addEventListener('click', () => {

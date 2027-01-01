@@ -30,6 +30,40 @@ const SHEET_LIVE_GPS = 'LiveGPS';
 const SHEET_GPS_HISTORY = 'SejarahGPS';
 const SHEET_GPS_SETTINGS = 'TetapanGPS';
 const SHEET_STAFF_PROFILES = 'ProfilStaf';
+const SHEET_CLAIMS = 'TuntutanClaim';
+const DRIVE_CLAIM_PHOTO_FOLDER = 'LoggerTrack_Claim_Photos';
+
+const BQ_CATALOG_GS = {
+  bateri_transmitter: { sheetName: 'Bateri Transmitter', bqCode: '6.2.(i)', unitPrice: 450, faultLabel: 'PENUKARAN BATERI TRANSMITTER' },
+  pcb_transmitter: { sheetName: 'PCB Transmitter', bqCode: '6.2.(ii)', unitPrice: 4100, faultLabel: 'PCB TRANSMETER' },
+  remote_cable: { sheetName: 'Remote Cable', bqCode: '6.2.(iii)', unitPrice: 3000, faultLabel: 'REMOTE CABLE' },
+  ultrasonic_transducer: { sheetName: 'Ultrasonic Transducer', bqCode: '6.2.(iv)', unitPrice: 2800, faultLabel: 'ULTRASONIC TRANSDUCER' },
+  bateri_unit_kuasa: { sheetName: 'Bateri Unit Kuasa', bqCode: '6.2.(v)', unitPrice: 1600, faultLabel: 'PENUKARAN BATERI UNIT KUASA' },
+  sd_card: { sheetName: 'SD Card', bqCode: '6.3.(i)', unitPrice: 200, faultLabel: 'SD CARD' },
+  main_bateri: { sheetName: 'Main Bateri', bqCode: '6.3.(ii)', unitPrice: 600, faultLabel: 'PENUKARAN BATERI' },
+  auxilliary_bateri: { sheetName: 'Auxilliary Bateri', bqCode: '6.3.(iii)', unitPrice: 180, faultLabel: 'AUXILLIARY BATERI' },
+  tranducer: { sheetName: 'Tranducer', bqCode: '6.3.(iv)', unitPrice: 800, faultLabel: 'TRANDUCER' },
+  modem_module: { sheetName: 'Modem Module', bqCode: '6.3.(v)', unitPrice: 1500, faultLabel: 'MODEM MODULE' },
+  pcb: { sheetName: 'PCB', bqCode: '6.3.(vi)', unitPrice: 2200, faultLabel: 'PENUKARAN PCB' },
+  digital: { sheetName: 'Digital', bqCode: '6.3.(vii)', unitPrice: 300, faultLabel: 'DIGITAL CONNECTOR' },
+};
+
+const CLAIM_HEADERS = [
+  'Claim_Row_ID',
+  'ID_Rekod',
+  'Tarikh',
+  'DMA_ID',
+  'Zon_Claim',
+  'SN',
+  'Tab_BQ',
+  'Bil_BQ',
+  'Jenis_Kerosakan',
+  'Wilayah',
+  'Harga_Unit_RM',
+  'Foto_Sebelum_URL',
+  'Foto_Selepas_URL',
+  'Kemaskini_Terakhir',
+];
 
 const LOGGER_HEADERS = [
   'DMA_ID',
@@ -78,6 +112,10 @@ const RECORD_HEADERS = [
   'Sela_Masa',
   'Catatan_Pengesahan',
   'Logger_Unit_ID',
+  'Claim_Items_BQ',
+  'Claim_Zon_Nama',
+  'Foto_Sebelum_ID',
+  'Foto_Selepas_ID',
 ];
 
 const LIVE_GPS_HEADERS = [
@@ -455,10 +493,18 @@ function recordToRow(dmaId, rec) {
     rec.postInterval || '',
     rec.repairNotes || '',
     rec.loggerUnitId || '',
+    Array.isArray(rec.claimItems) ? rec.claimItems.join(',') : String(rec.claimItems || ''),
+    rec.claimZoneName || '',
+    rec.beforePhotoDriveId || '',
+    rec.afterPhotoDriveId || '',
   ];
 }
 
 function rowToRecord(r) {
+  const rawClaim = String(r.Claim_Items_BQ || '').trim();
+  const claimArr = rawClaim
+    ? rawClaim.split(/[;,]+/).map((s) => s.trim()).filter((s) => Boolean(s))
+    : [];
   return {
     id: r.ID_Rekod,
     createdAt: r.Created_At || '',
@@ -493,9 +539,104 @@ function rowToRecord(r) {
     postReadingValue: r.Bacaan_Ujian || '',
     postInterval: r.Sela_Masa || '',
     repairNotes: r.Catatan_Pengesahan || '',
+    claimItems: claimArr,
+    claimZoneName: r.Claim_Zon_Nama || '',
+    beforePhotoDriveId: r.Foto_Sebelum_ID || '',
+    afterPhotoDriveId: r.Foto_Selepas_ID || '',
     faultPhotos: [],
     repairPhotos: [],
   };
+}
+
+function getOrCreateClaimPhotoFolder() {
+  const it = DriveApp.getFoldersByName(DRIVE_CLAIM_PHOTO_FOLDER);
+  if (it.hasNext()) return it.next();
+  return DriveApp.createFolder(DRIVE_CLAIM_PHOTO_FOLDER);
+}
+
+function saveClaimPhotoToDrive(dataUrl, fileName) {
+  if (!dataUrl || String(dataUrl).indexOf('base64,') < 0) return '';
+  try {
+    const parts = String(dataUrl).split('base64,');
+    const mimeMatch = parts[0].match(/data:(image\/[a-zA-Z0-9+.-]+);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const bytes = Utilities.base64Decode(parts[1]);
+    const ext = mime === 'image/png' ? '.png' : '.jpg';
+    const blob = Utilities.newBlob(bytes, mime, fileName + ext);
+    const folder = getOrCreateClaimPhotoFolder();
+    const file = folder.createFile(blob);
+    return file.getId();
+  } catch (err) {
+    return '';
+  }
+}
+
+function driveFileUrl(fileId) {
+  return fileId ? ('https://drive.google.com/file/d/' + fileId + '/view') : '';
+}
+
+function deleteClaimRowsForRecord(shClaims, recordId) {
+  const lastRow = shClaims.getLastRow();
+  if (lastRow < 2) return;
+  const col = shClaims.getRange(2, 2, lastRow - 1, 1).getValues();
+  const target = String(recordId || '').trim();
+  for (let i = col.length - 1; i >= 0; i--) {
+    if (String(col[i][0] || '').trim() === target) {
+      shClaims.deleteRow(i + 2);
+    }
+  }
+}
+
+function deleteClaimRowsForDma(shClaims, dmaId) {
+  const lastRow = shClaims.getLastRow();
+  if (lastRow < 2) return;
+  const col = shClaims.getRange(2, 4, lastRow - 1, 1).getValues();
+  const target = String(dmaId || '').trim();
+  for (let i = col.length - 1; i >= 0; i--) {
+    if (String(col[i][0] || '').trim() === target) {
+      shClaims.deleteRow(i + 2);
+    }
+  }
+}
+
+function syncClaimRowsForRecord(ss, dmaId, rec, loggerObj) {
+  const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+  deleteClaimRowsForRecord(shClaims, rec.id);
+  const rawItems = Array.isArray(rec.claimItems)
+    ? rec.claimItems
+    : String(rec.claimItems || '').split(/[;,]+/).map((s) => s.trim()).filter(Boolean);
+  if (!rawItems.length) return;
+
+  const dmaCode = String(rec.dmaId || dmaId || '').trim().toUpperCase();
+  const region = String(rec.locationName || (loggerObj && loggerObj.location && loggerObj.location.name) || '').trim();
+  const zonExtra = String(rec.claimZoneName || '').trim().toUpperCase();
+  const zonClaim = zonExtra
+    ? (zonExtra.indexOf(dmaCode) === 0 ? zonExtra : (dmaCode + ' ' + zonExtra).trim())
+    : (region ? (dmaCode + ' ' + region.toUpperCase()).trim() : dmaCode);
+  const sn = String(rec.loggerUnitId || (loggerObj && loggerObj.serialNo) || '').trim();
+  const tarikh = String(rec.repairDate || rec.retrievalDate || rec.faultDate || '').slice(0, 10);
+  const nowIso = new Date().toISOString();
+
+  rawItems.forEach((bqId) => {
+    const bq = BQ_CATALOG_GS[bqId];
+    if (!bq) return;
+    shClaims.appendRow([
+      String(rec.id || '') + '__' + bqId,
+      String(rec.id || ''),
+      tarikh,
+      dmaCode,
+      zonClaim,
+      sn,
+      bq.sheetName,
+      bq.bqCode,
+      bq.faultLabel,
+      region,
+      String(bq.unitPrice),
+      driveFileUrl(rec.beforePhotoDriveId || ''),
+      driveFileUrl(rec.afterPhotoDriveId || ''),
+      nowIso,
+    ]);
+  });
 }
 
 function rowToLiveStaff(r) {
@@ -637,6 +778,18 @@ function doGet(e) {
     });
   }
 
+  if (action === 'getPhotoBase64' && params.fileId) {
+    try {
+      const file = DriveApp.getFileById(String(params.fileId).trim());
+      const blob = file.getBlob();
+      const mime = blob.getContentType() || 'image/jpeg';
+      const b64 = Utilities.base64Encode(blob.getBytes());
+      return jsonOutput({ ok: true, dataUrl: 'data:' + mime + ';base64,' + b64 });
+    } catch (err) {
+      return jsonOutput({ ok: false, error: 'Gagal baca foto Drive: ' + String(err && err.message ? err.message : err) });
+    }
+  }
+
   const loggers = buildStateFromSheets(ss);
   return jsonOutput({
     ok: true,
@@ -654,8 +807,10 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
 
   if (action === 'syncAll') {
     const loggers = Array.isArray(body.loggers) ? body.loggers : [];
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
     if (shLoggers.getLastRow() > 1) shLoggers.deleteRows(2, shLoggers.getLastRow() - 1);
     if (shRecords.getLastRow() > 1) shRecords.deleteRows(2, shRecords.getLastRow() - 1);
+    if (shClaims.getLastRow() > 1) shClaims.deleteRows(2, shClaims.getLastRow() - 1);
 
     const lRows = loggers.map(loggerToRow);
     if (lRows.length) {
@@ -663,7 +818,10 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     }
     const rRows = [];
     loggers.forEach((l) => {
-      (l.records || []).forEach((rec) => rRows.push(recordToRow(l.id, rec)));
+      (l.records || []).forEach((rec) => {
+        rRows.push(recordToRow(l.id, rec));
+        syncClaimRowsForRecord(ss, l.id, rec, l);
+      });
     });
     if (rRows.length) {
       shRecords.getRange(2, 1, rRows.length, RECORD_HEADERS.length).setValues(rRows);
@@ -691,6 +849,8 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
         }
       }
     }
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    deleteClaimRowsForDma(shClaims, body.id);
     return { ok: true, action: 'deleteLogger', id: body.id };
   }
 
@@ -705,12 +865,53 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     const rIdx = findRowIndexById(shRecords, body.record.id);
     if (rIdx > 0) shRecords.getRange(rIdx, 1, 1, RECORD_HEADERS.length).setValues([rRow]);
     else shRecords.appendRow(rRow);
+    syncClaimRowsForRecord(ss, body.dmaId, body.record, body.logger || null);
     return { ok: true, action: 'upsertRecord', id: body.record.id };
+  }
+
+  if (action === 'uploadClaimPhotos' && body.recordId) {
+    const rIdx = findRowIndexById(shRecords, body.recordId);
+    let beforeId = '';
+    let afterId = '';
+    const prefix = String(body.dmaId || 'DMA').replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(body.recordId).replace(/[^A-Za-z0-9_-]/g, '');
+    if (body.beforePhotoBase64) {
+      beforeId = saveClaimPhotoToDrive(body.beforePhotoBase64, prefix + '_SEBELUM');
+    }
+    if (body.afterPhotoBase64) {
+      afterId = saveClaimPhotoToDrive(body.afterPhotoBase64, prefix + '_SELEPAS');
+    }
+    if (rIdx > 0) {
+      const colBefore = RECORD_HEADERS.indexOf('Foto_Sebelum_ID') + 1;
+      const colAfter = RECORD_HEADERS.indexOf('Foto_Selepas_ID') + 1;
+      if (beforeId && colBefore > 0) shRecords.getRange(rIdx, colBefore).setValue(beforeId);
+      if (afterId && colAfter > 0) shRecords.getRange(rIdx, colAfter).setValue(afterId);
+    }
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    const cLast = shClaims.getLastRow();
+    if (cLast >= 2) {
+      const recCol = shClaims.getRange(2, 2, cLast - 1, 1).getValues();
+      const target = String(body.recordId).trim();
+      for (let i = 0; i < recCol.length; i++) {
+        if (String(recCol[i][0] || '').trim() === target) {
+          if (beforeId) shClaims.getRange(i + 2, 12).setValue(driveFileUrl(beforeId));
+          if (afterId) shClaims.getRange(i + 2, 13).setValue(driveFileUrl(afterId));
+        }
+      }
+    }
+    return {
+      ok: true,
+      action: 'uploadClaimPhotos',
+      recordId: body.recordId,
+      beforePhotoDriveId: beforeId,
+      afterPhotoDriveId: afterId,
+    };
   }
 
   if (action === 'deleteRecord' && body.recordId) {
     const rIdx = findRowIndexById(shRecords, body.recordId);
     if (rIdx > 0) shRecords.deleteRow(rIdx);
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    deleteClaimRowsForRecord(shClaims, body.recordId);
     if (body.logger) {
       const lRow = loggerToRow(body.logger);
       const lIdx = findRowIndexById(shLoggers, body.logger.id);
