@@ -339,7 +339,7 @@
   let currentTabIndex = 0;
   let pendingPhotos = { faultPhotos: [], repairPhotos: [] };
   let confirmCallback = null;
-  let isAdminMode = sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+  let isAdminMode = false;
 
   // Live GPS State
   let gpsProfile = loadGpsProfile();
@@ -698,6 +698,11 @@
     }
   }
 
+  function isAdminProfile() {
+    const nm = String(gpsProfile?.name || '').trim().toUpperCase();
+    return nm === 'HARIZUL' || nm === 'SYAZWAN' || /\bHARIZUL\b/.test(nm) || /\bSYAZWAN\b/.test(nm);
+  }
+
   function saveGpsProfile() {
     try {
       localStorage.setItem(GPS_PROFILE_KEY, JSON.stringify(gpsProfile));
@@ -705,6 +710,7 @@
     renderTechProfileButtons();
     renderHarizulNotifUi();
     enforceProfileGate();
+    applyRoleUi();
   }
 
   /* ==========================================
@@ -2388,16 +2394,13 @@
     return DEFAULT_ADMIN_PIN;
   }
 
-  function setAdminMode(enabled) {
-    isAdminMode = Boolean(enabled);
-    try {
-      if (isAdminMode) sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
-      else sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    } catch (e) { /* ignore */ }
+  function setAdminMode() {
+    // Mod Admin ditentukan secara automatik mengikut nama profil (HARIZUL & SYAZWAN sahaja, tanpa kata laluan)
     applyRoleUi();
   }
 
   function applyRoleUi() {
+    isAdminMode = isAdminProfile();
     document.body.classList.toggle('is-admin', isAdminMode);
 
     const sidebarBtn = document.getElementById('btnRoleSwitchSidebar');
@@ -2429,30 +2432,26 @@
   }
 
   function openAdminRoleModal() {
-    const loginForm = document.getElementById('adminLoginForm');
+    const techPanel = document.getElementById('adminTechInfoPanel');
     const activePanel = document.getElementById('adminActivePanel');
     const titleEl = document.getElementById('adminRoleModalTitle');
     const subEl = document.getElementById('adminRoleModalSub');
-    if (!loginForm || !activePanel) return;
-
-    loginForm.reset();
-    document.getElementById('adminChangePinForm')?.reset();
+    const nameEl = document.getElementById('adminActiveName');
+    if (!techPanel || !activePanel) return;
 
     if (isAdminMode) {
-      loginForm.hidden = true;
+      techPanel.hidden = true;
       activePanel.hidden = false;
       if (titleEl) titleEl.textContent = 'Mod Admin Aktif';
-      if (subEl) subEl.textContent = 'Tukar kembali ke Mod Juruteknik atau kemaskini PIN Admin';
+      if (subEl) subEl.textContent = 'Akses penuh automatik untuk profil HARIZUL & SYAZWAN (tanpa kata laluan)';
+      if (nameEl) nameEl.textContent = gpsProfile?.name || 'Admin';
     } else {
-      loginForm.hidden = false;
+      techPanel.hidden = false;
       activePanel.hidden = true;
-      if (titleEl) titleEl.textContent = 'Log Masuk Mod Admin';
-      if (subEl) subEl.textContent = 'Juruteknik (Non-Admin) tidak mempunyai akses ke Laporan & Data';
+      if (titleEl) titleEl.textContent = 'Mod Juruteknik';
+      if (subEl) subEl.textContent = 'Hanya profil HARIZUL dan SYAZWAN mempunyai akses Mod Admin';
     }
     showModal('adminRoleModal');
-    if (!isAdminMode) {
-      setTimeout(() => document.getElementById('adminPinInput')?.focus(), 50);
-    }
   }
 
   function switchView(viewName) {
@@ -4662,6 +4661,45 @@
         loggerStatusFilter = p.dataset.statusFilter;
         renderLoggers();
       });
+    });
+    document.getElementById('btnSwitchProfileFromRole')?.addEventListener('click', () => {
+      hideModal('adminRoleModal');
+      openTechProfileModal();
+    });
+    document.getElementById('btnSwitchProfileFromAdmin')?.addEventListener('click', () => {
+      hideModal('adminRoleModal');
+      openTechProfileModal();
+    });
+    document.getElementById('btnDeleteAllLoggers')?.addEventListener('click', () => {
+      if (!isAdminMode) {
+        showToast('Tindakan ini hanya dibenarkan untuk Admin (HARIZUL / SYAZWAN).', 'error');
+        return;
+      }
+      if (state.loggers.length === 0) {
+        showToast('Tiada rekod data logger untuk dipadam.', 'info');
+        return;
+      }
+      const totalLoggers = state.loggers.length;
+      const totalRecords = getAllFaultRecords().length;
+      openConfirm(
+        'Padam Semua Maklumat Data Logger?',
+        `AMARAN: Kesemua ${totalLoggers} data logger dan ${totalRecords} rekod pengambilan/kerosakan akan dipadam daripada aplikasi dan Google Sheets. (Senarai 803 rujukan DMA GIS kekal selamat). Tindakan ini tidak boleh diundur!`,
+        async () => {
+          state = { isDemo: false, lastSaved: new Date().toISOString(), loggers: [] };
+          selectedPinId = null;
+          selectedStaffId = null;
+          pendingSyncQueue = pendingSyncQueue.filter((q) => q.action === 'updateLiveGps' || q.action === 'stopLiveGps');
+          savePendingQueue();
+          saveState();
+          renderAll();
+          if (sheetConfig.url) {
+            const ok = await sheetPost({ action: 'syncAll', loggers: [] }, false);
+            if (ok) showToast('Semua maklumat data logger berjaya dipadam daripada aplikasi & Google Sheets.', 'success');
+          } else {
+            showToast('Semua maklumat data logger berjaya dipadam.', 'success');
+          }
+        }
+      );
     });
     document.getElementById('btnViewCards').addEventListener('click', () => { loggerViewMode = 'cards'; renderLoggers(); });
     document.getElementById('btnViewTable').addEventListener('click', () => { loggerViewMode = 'table'; renderLoggers(); });

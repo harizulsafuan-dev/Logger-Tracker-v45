@@ -1755,6 +1755,7 @@ body:not(.is-admin) #view-reports,
 body:not(.is-admin) [data-delete-fault],
 body:not(.is-admin) [data-detail-del-logger],
 body:not(.is-admin) #btnAddLoggerLoc,
+body:not(.is-admin) #btnDeleteAllLoggers,
 body:not(.is-admin) #btnClearDemo {
   display: none !important;
 }

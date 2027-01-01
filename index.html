@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46p" />
+  <link rel="stylesheet" href="styles.css?v=46q" />
 </head>
 <body>
   <div class="app-shell">
@@ -335,6 +335,7 @@
                   <button class="seg-btn active" id="btnViewCards" type="button" title="Paparan Kad">Kad</button>
                   <button class="seg-btn" id="btnViewTable" type="button" title="Paparan Jadual">Jadual</button>
                 </div>
+                <button class="btn btn-sm btn-danger" id="btnDeleteAllLoggers" type="button" title="Padam semua rekod data logger (Admin sahaja)">🗑 Padam Semua</button>
               </div>
             </div>
             <div class="filter-pills" id="loggerFilterPills">
@@ -1077,44 +1078,26 @@
       </div>
 
       <div class="modal-body">
-        <!-- Login View (shown when in Non-Admin / Technician Mode) -->
-        <form id="adminLoginForm" novalidate>
+        <!-- Non-Admin View -->
+        <div id="adminTechInfoPanel">
           <div class="callout callout-amber" style="margin-bottom:14px;">
-            <strong>Mod Juruteknik Aktif:</strong> Akses tab <em>Laporan &amp; Data</em> serta fungsi padam disembunyikan. Masukkan PIN Admin untuk membuka akses penuh.
+            <strong>🔒 Mod Juruteknik Aktif:</strong> Akses penuh <em>Mod Admin</em> (Laporan &amp; Data, Pantauan Staf &amp; Padam Rekod) hanya diberikan secara automatik kepada profil <strong>HARIZUL</strong> dan <strong>SYAZWAN</strong> sahaja (tiada kata laluan diperlukan).
           </div>
-          <div class="form-group">
-            <label for="adminPinInput">PIN Admin</label>
-            <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="Masukkan PIN Admin" required />
-            <small class="form-hint">PIN lalai: <code>1234</code> (boleh ditukar selepas log masuk Admin).</small>
+          <div class="modal-footer" style="padding:8px 0 0;border-top:none;">
+            <button class="btn btn-ghost" data-close-modal="adminRoleModal" type="button">Tutup</button>
+            <button class="btn btn-primary" id="btnSwitchProfileFromRole" type="button">👤 Tukar Profil</button>
           </div>
-          <div class="modal-footer" style="padding:14px 0 0;border-top:none;">
-            <button class="btn btn-ghost" data-close-modal="adminRoleModal" type="button">Batal</button>
-            <button class="btn btn-primary" type="submit">Masuk Mod Admin</button>
-          </div>
-        </form>
+        </div>
 
-        <!-- Active Admin View (shown when in Admin Mode) -->
+        <!-- Active Admin View (Auto-enabled for HARIZUL & SYAZWAN) -->
         <div id="adminActivePanel" hidden>
           <div class="callout" style="margin-bottom:14px;background:var(--primary-soft);border-color:#bfdbfe;color:#1e3a8a;">
-            <strong>🛡️ Mod Admin Aktif:</strong> Anda mempunyai akses penuh kepada <em>Laporan &amp; Data</em>, eksport, Google Sheets dan pemadaman rekod.
+            <strong>🛡️ Mod Admin Aktif (Automatik):</strong> Profil <strong id="adminActiveName">HARIZUL / SYAZWAN</strong> mempunyai akses penuh kepada <em>Laporan &amp; Data</em>, eksport, Google Sheets, pantauan pasukan dan pemadaman rekod tanpa perlu kata laluan.
           </div>
-
-          <button class="btn btn-secondary btn-block" id="btnExitAdminMode" type="button" style="margin-bottom:16px;">
-            🔒 Kembali ke Mod Juruteknik (Non-Admin)
-          </button>
-
-          <div class="section-divider" style="margin-bottom:10px;">Tukar PIN Admin</div>
-          <form id="adminChangePinForm" novalidate>
-            <div class="form-group" style="margin-bottom:10px;">
-              <label for="adminNewPinInput">PIN Baharu (minimum 4 aksara)</label>
-              <input type="password" id="adminNewPinInput" inputmode="numeric" autocomplete="off" placeholder="Masukkan PIN baharu" required />
-            </div>
-            <div class="form-group" style="margin-bottom:12px;">
-              <label for="adminConfirmPinInput">Sahkan PIN Baharu</label>
-              <input type="password" id="adminConfirmPinInput" inputmode="numeric" autocomplete="off" placeholder="Ulang PIN baharu" required />
-            </div>
-            <button class="btn btn-primary btn-sm" type="submit">Simpan PIN Baharu</button>
-          </form>
+          <div class="modal-footer" style="padding:8px 0 0;border-top:none;">
+            <button class="btn btn-ghost" data-close-modal="adminRoleModal" type="button">Tutup</button>
+            <button class="btn btn-secondary" id="btnSwitchProfileFromAdmin" type="button">👤 Tukar Profil</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1229,7 +1212,7 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="dma-coordinates.js?v=46p"></script>
-  <script src="app.js?v=46p"></script>
+  <script src="dma-coordinates.js?v=46q"></script>
+  <script src="app.js?v=46q"></script>
 </body>
 </html>
