@@ -2148,7 +2148,12 @@
   function normalizeLoggersDates(loggers) {
     if (!Array.isArray(loggers)) return;
     loggers.forEach((l) => {
-      if (!l || !Array.isArray(l.records)) return;
+      if (!l) return;
+      if (l.lastUpdated) {
+        const normU = toLocalInputValue(l.lastUpdated);
+        if (normU) l.lastUpdated = normU;
+      }
+      if (!Array.isArray(l.records)) return;
       l.records.forEach((r) => {
         if (!r) return;
         if (r.retrievalDate) {
@@ -4173,7 +4178,7 @@
       document.getElementById('fLat').value = existing.lat || '';
       document.getElementById('fLng').value = existing.lng || '';
 
-      document.getElementById('fRetrievalDate').value = toLocalInputValue(existing.retrievalDate);
+      document.getElementById('fRetrievalDate').value = toLocalInputValue(existing.retrievalDate || existing.faultDate || logger.lastUpdated);
       document.getElementById('fUnitRemoved').value = existing.unitRemoved || 'kekal';
       document.getElementById('fLoggerType').value = existing.loggerType || '';
       document.getElementById('fDmaId').value = existing.dmaId || '';
@@ -4200,9 +4205,13 @@
       const comboIn = document.getElementById('fLoggerComboInput');
       if (comboIn) comboIn.disabled = false;
       document.getElementById('fUnitRemoved').value = 'diambil';
-      document.getElementById('fRetrievalDate').value = nowLocalInput();
-      document.getElementById('fFaultDate').value = nowLocalInput();
-      document.getElementById('fRecordStatus').value = 'diambil';
+      // Jika logger sudah berstatus Diambil / Rosak / Pembaikan (cth. direkod pada 31 Dis), kekalkan tarikh & masa diambil asal
+      const isAlreadyOutForService = logger && ['diambil', 'rosak', 'pembaikan'].includes(logger.status);
+      const inheritedStart = isAlreadyOutForService ? toLocalInputValue(logger.lastUpdated) : '';
+      const defaultStart = inheritedStart || nowLocalInput();
+      document.getElementById('fRetrievalDate').value = defaultStart;
+      document.getElementById('fFaultDate').value = defaultStart;
+      document.getElementById('fRecordStatus').value = isAlreadyOutForService ? logger.status : 'diambil';
       document.getElementById('fSeverity').value = 'Tinggi';
       // Auto-isi nama pegawai daripada Profil Juruteknik supaya tidak perlu taip berulang kali
       if (gpsProfile.name) {
