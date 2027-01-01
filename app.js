@@ -57,9 +57,10 @@
   const VIEW_META = {
     dashboard: { title: 'Papan Pemuka', subtitle: 'Ringkasan status terkini & keutamaan kerosakan data logger' },
     faults: { title: 'Rekod Kerosakan', subtitle: 'Urus kerosakan, pengambilan data semasa rosak & data setelah pembaikan' },
+    claims: { title: 'Tuntutan Claim Bulanan', subtitle: 'Isi borang tuntutan melalui aplikasi & auto-fill terus ke fail Excel 12 tab untuk Unit Kontrak' },
     loggers: { title: 'Senarai Data Logger', subtitle: 'Status terkini, carian, penapis dan lokasi setiap unit' },
     locations: { title: 'Lokasi & Peta Stesen', subtitle: 'Paparan Google Maps mengikut DMA ID & pautan navigasi ke tapak' },
-    reports: { title: 'Laporan & Eksport Data', subtitle: 'Muat turun CSV/JSON, sandaran data dan cetakan laporan' },
+    reports: { title: 'Laporan & Eksport Data', subtitle: 'Muat turun CSV/JSON, jumlah claim (RM), sandaran data dan cetakan laporan' },
   };
 
   // 12 Item BQ Rasmi Borang Claim (LAP/01/008/2024 — Millenia Aqua Services Sdn. Bhd.)
@@ -482,7 +483,7 @@
   let showGisDmaLayer = true;
   let mapViewMode = 'live';
   let currentTabIndex = 0;
-  let pendingPhotos = { faultPhotos: [], repairPhotos: [] };
+  let pendingPhotos = { faultPhotos: [], repairPhotos: [], claimBeforePhotos: [], claimAfterPhotos: [] };
   let confirmCallback = null;
   let isAdminMode = false;
 
@@ -525,6 +526,7 @@
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.loggers)) {
           normalizeLoggersDates(parsed.loggers);
+          if (!Array.isArray(parsed.claimEntries)) parsed.claimEntries = [];
           return parsed;
         }
       }
@@ -1325,7 +1327,31 @@
         });
         normalizeLoggersDates(data.loggers);
         checkNewRetrievalsForHarizul(data.loggers, false);
-        state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers };
+        // Segerakkan rekod Borang Tuntutan Claim (kekalkan foto tempatan mengikut ID)
+        const prevClaims = Array.isArray(state.claimEntries) ? state.claimEntries : [];
+        let mergedClaims = prevClaims;
+        if (Array.isArray(data.claimEntries)) {
+          const prevMap = new Map(prevClaims.map((c) => [c.id, c]));
+          mergedClaims = data.claimEntries.map((c) => {
+            const old = prevMap.get(c.id);
+            return {
+              ...c,
+              claimItems: normalizeClaimItems(c.claimItems),
+              beforePhoto: c.beforePhoto || old?.beforePhoto || '',
+              afterPhoto: c.afterPhoto || old?.afterPhoto || '',
+              beforePhotoDriveId: c.beforePhotoDriveId || old?.beforePhotoDriveId || '',
+              afterPhotoDriveId: c.afterPhotoDriveId || old?.afterPhotoDriveId || '',
+            };
+          });
+          // Kekalkan entri tempatan yang mungkin belum wujud di Apps Script versi lama
+          const remoteIds = new Set(mergedClaims.map((c) => c.id));
+          prevClaims.forEach((old) => {
+            if (old && old.id && !remoteIds.has(old.id) && old._localOnly) {
+              mergedClaims.push(old);
+            }
+          });
+        }
+        state = { isDemo: false, lastSaved: sheetConfig.lastSync, loggers: data.loggers, claimEntries: mergedClaims };
         saveState();
         enrichLoggersFromGisDb();
         harvestKnownStaffNames();
@@ -2822,8 +2848,16 @@
     badge.textContent = activeFaultCount;
     badge.classList.toggle('zero', activeFaultCount === 0);
 
+    const totalClaimItems = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' }).length;
+    const claimBadge = document.getElementById('navClaimBadge');
+    if (claimBadge) {
+      claimBadge.textContent = totalClaimItems;
+      claimBadge.classList.toggle('zero', totalClaimItems === 0);
+    }
+
     if (currentView === 'dashboard') renderDashboard();
     if (currentView === 'faults') renderFaults();
+    if (currentView === 'claims') renderClaimsView();
     if (currentView === 'loggers') renderLoggers();
     if (currentView === 'locations') renderLocations();
     if (currentView === 'reports' && isAdminMode) renderReports();
@@ -3728,10 +3762,13 @@
 
   let reportMonthFilter = 'all';
   let claimWilayahFilterVal = 'all';
+  let claimViewMonthFilterVal = 'all';
+  let claimViewWilayahFilterVal = 'all';
+  let claimTabFilterVal = 'all';
   let claimLogoCacheBase64 = null;
 
-  function renderClaimItemsPicker(selectedIds = []) {
-    const grid = document.getElementById('fClaimItemsGrid');
+  function renderClaimItemsPickerInto(gridId, selectedIds = []) {
+    const grid = document.getElementById(gridId);
     if (!grid) return;
     const selSet = new Set(normalizeClaimItems(selectedIds));
     grid.innerHTML = BQ_CLAIM_ITEMS.map((item) => {
@@ -3748,33 +3785,49 @@
     }).join('');
   }
 
-  function getSelectedClaimItemIds() {
-    return Array.from(document.querySelectorAll('#fClaimItemsGrid .claim-bq-checkbox:checked'))
+  function renderClaimItemsPicker(selectedIds = []) {
+    renderClaimItemsPickerInto('fClaimItemsGrid', selectedIds);
+  }
+
+  function getSelectedClaimItemIds(gridId = 'fClaimItemsGrid') {
+    return Array.from(document.querySelectorAll(`#${gridId} .claim-bq-checkbox:checked`))
       .map((cb) => cb.value)
       .filter((id) => Boolean(BQ_CLAIM_BY_ID[id]));
   }
 
   function syncPartsReplacedFromClaimItems() {
-    const selected = getSelectedClaimItemIds();
+    const selected = getSelectedClaimItemIds('fClaimItemsGrid');
     const partsEl = document.getElementById('fPartsReplaced');
     if (!partsEl) return;
     const labels = selected.map((id) => BQ_CLAIM_BY_ID[id].sheetName);
     partsEl.value = labels.join(', ');
   }
 
-  function getClaimEntriesForScope(scopedList) {
+  function getDateMonthKey(rawDate) {
+    if (!rawDate) return 'lain';
+    const ms = parseDateTimeMs(rawDate);
+    if (Number.isNaN(ms)) return 'lain';
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function getAllClaimEntries({ monthKey = 'all', wilayahFilter = 'all', scopedFaultList = null } = {}) {
     const entries = [];
-    (scopedList || []).forEach(({ logger, rec }) => {
-      const regionName = (rec.locationName || logger.location?.name || '').trim();
-      if (claimWilayahFilterVal !== 'all') {
-        const regUp = regionName.toUpperCase();
-        const loggerRegUp = String(logger.location?.name || '').trim().toUpperCase();
-        const targetUp = claimWilayahFilterVal.toUpperCase();
-        if (regUp !== targetUp && loggerRegUp !== targetUp) return;
-      }
+    const faultList = scopedFaultList || getAllFaultRecords();
+
+    // 1. Rekod daripada Borang Pembaikan (Langkah 2) yang menandakan komponen BQ
+    faultList.forEach(({ logger, rec }) => {
       const items = normalizeClaimItems(rec.claimItems);
       if (!items.length) return;
       const dateRaw = rec.repairDate || rec.retrievalDate || rec.faultDate || rec.createdAt || '';
+      if (monthKey !== 'all' && getDateMonthKey(dateRaw) !== monthKey) return;
+      const regionName = (rec.locationName || logger.location?.name || '').trim();
+      if (wilayahFilter !== 'all') {
+        const regUp = regionName.toUpperCase();
+        const loggerRegUp = String(logger.location?.name || '').trim().toUpperCase();
+        const targetUp = wilayahFilter.toUpperCase();
+        if (regUp !== targetUp && loggerRegUp !== targetUp) return;
+      }
       const dateMs = parseDateTimeMs(dateRaw);
       const dateObj = Number.isNaN(dateMs) ? null : new Date(dateMs);
       const dmaCode = (rec.dmaId || logger.id || '').trim().toUpperCase();
@@ -3791,10 +3844,14 @@
         const bq = BQ_CLAIM_BY_ID[bqId];
         if (!bq) return;
         entries.push({
+          source: 'repair',
+          entryId: rec.id,
+          loggerId: logger.id,
           logger,
           rec,
           bqId,
           bq,
+          wilayah: logger.location?.name || regionName || 'WTGH1',
           dateRaw,
           dateMs: Number.isNaN(dateMs) ? 0 : dateMs,
           dateObj,
@@ -3806,11 +3863,367 @@
           afterPhotoLocal,
           beforePhotoDriveId: rec.beforePhotoDriveId || '',
           afterPhotoDriveId: rec.afterPhotoDriveId || '',
+          submittedBy: rec.repairedBy || rec.reportedBy || '',
         });
       });
     });
+
+    // 2. Rekod daripada Borang Tuntutan Khusus (#claimModal -> state.claimEntries)
+    const standalone = Array.isArray(state.claimEntries) ? state.claimEntries : [];
+    standalone.forEach((ce) => {
+      const items = normalizeClaimItems(ce.claimItems);
+      if (!items.length) return;
+      const dateRaw = ce.date || ce.createdAt || '';
+      if (monthKey !== 'all' && getDateMonthKey(dateRaw) !== monthKey) return;
+      const regionName = (ce.wilayah || 'WTGH1').trim();
+      if (wilayahFilter !== 'all' && regionName.toUpperCase() !== wilayahFilter.toUpperCase()) return;
+      const dateMs = parseDateTimeMs(dateRaw);
+      const dateObj = Number.isNaN(dateMs) ? null : new Date(dateMs);
+      const dmaCode = (ce.dmaId || '').trim().toUpperCase();
+      const zoneExtra = (ce.zoneName || '').trim().toUpperCase();
+      const zoneText = zoneExtra
+        ? (zoneExtra.startsWith(dmaCode) ? zoneExtra : `${dmaCode} ${zoneExtra}`.trim())
+        : dmaCode;
+      const sn = (ce.serialNo || '').trim();
+      const customDamage = (ce.damageText || '').trim().toUpperCase();
+
+      items.forEach((bqId) => {
+        const bq = BQ_CLAIM_BY_ID[bqId];
+        if (!bq) return;
+        entries.push({
+          source: 'standalone',
+          entryId: ce.id,
+          claimEntry: ce,
+          bqId,
+          bq,
+          wilayah: regionName,
+          dateRaw,
+          dateMs: Number.isNaN(dateMs) ? 0 : dateMs,
+          dateObj,
+          dmaCode,
+          zoneText,
+          sn,
+          damageText: customDamage || bq.defaultFaultLabel || bq.sheetName.toUpperCase(),
+          beforePhotoLocal: ce.beforePhoto || '',
+          afterPhotoLocal: ce.afterPhoto || '',
+          beforePhotoDriveId: ce.beforePhotoDriveId || '',
+          afterPhotoDriveId: ce.afterPhotoDriveId || '',
+          submittedBy: ce.submittedBy || '',
+        });
+      });
+    });
+
     entries.sort((a, b) => a.dateMs - b.dateMs);
     return entries;
+  }
+
+  function getClaimEntriesForScope(scopedList) {
+    return getAllClaimEntries({
+      monthKey: reportMonthFilter,
+      wilayahFilter: claimWilayahFilterVal,
+      scopedFaultList: scopedList,
+    });
+  }
+
+  function renderClaimsView() {
+    const allEntries = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' });
+    const monthKeys = [...new Set(allEntries.map((e) => getDateMonthKey(e.dateRaw)))]
+      .filter((k) => k && k !== 'lain')
+      .sort((a, b) => b.localeCompare(a));
+
+    const monthSel = document.getElementById('claimViewMonthFilter');
+    if (monthSel) {
+      if (claimViewMonthFilterVal !== 'all' && !monthKeys.includes(claimViewMonthFilterVal)) {
+        claimViewMonthFilterVal = 'all';
+      }
+      monthSel.innerHTML = `<option value="all">Semua Bulan</option>` +
+        monthKeys.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(formatMonthKey(k))}</option>`).join('');
+      monthSel.value = claimViewMonthFilterVal;
+    }
+
+    const wilSel = document.getElementById('claimViewWilayahFilter');
+    if (wilSel && wilSel.value !== claimViewWilayahFilterVal) {
+      wilSel.value = claimViewWilayahFilterVal;
+    }
+
+    const scoped = getAllClaimEntries({
+      monthKey: claimViewMonthFilterVal,
+      wilayahFilter: claimViewWilayahFilterVal,
+    });
+
+    // Status kesediaan hantar bulanan kepada Unit Kontrak (TIADA harga RM dipaparkan di sini)
+    const missingBefore = scoped.filter((e) => !e.beforePhotoLocal && !e.beforePhotoDriveId).length;
+    const missingAfter = scoped.filter((e) => !e.afterPhotoLocal && !e.afterPhotoDriveId).length;
+    const activeTabs = new Set(scoped.map((e) => e.bqId)).size;
+    const strip = document.getElementById('claimReadinessStrip');
+    if (strip) {
+      const scopeTxt = claimViewMonthFilterVal === 'all' ? 'Semua Bulan' : formatMonthKey(claimViewMonthFilterVal);
+      const photoStatus = (missingBefore === 0 && missingAfter === 0 && scoped.length > 0)
+        ? '<span class="badge badge-normal">✓ Semua gambar Sebelum &amp; Selepas lengkap — sedia hantar ke Unit Kontrak</span>'
+        : (scoped.length === 0
+          ? '<span class="badge badge-diambil">Belum ada rekod tuntutan bagi tempoh ini</span>'
+          : `<span class="badge badge-diambil">⚠️ Semak sebelum hantar: ${missingBefore} tiada foto Sebelum · ${missingAfter} tiada foto Selepas</span>`);
+      strip.innerHTML = `
+        <div><strong>Skop:</strong> ${escapeHtml(scopeTxt)} · <strong>${scoped.length} item</strong> merentasi <strong>${activeTabs}/12 tab BQ</strong></div>
+        <div>${photoStatus}</div>
+      `;
+    }
+
+    // Tab Filter Pills (12 Tab BQ)
+    const countsByTab = new Map(BQ_CLAIM_ITEMS.map((item) => [item.id, 0]));
+    scoped.forEach((e) => countsByTab.set(e.bqId, (countsByTab.get(e.bqId) || 0) + 1));
+    const pillsWrap = document.getElementById('claimTabFilterPills');
+    if (pillsWrap) {
+      const pills = [`<button class="pill${claimTabFilterVal === 'all' ? ' active' : ''}" data-claim-tab-filter="all" type="button">Semua (${scoped.length})</button>`];
+      BQ_CLAIM_ITEMS.forEach((item) => {
+        const cnt = countsByTab.get(item.id) || 0;
+        if (cnt > 0 || claimTabFilterVal === item.id) {
+          pills.push(`<button class="pill${claimTabFilterVal === item.id ? ' active' : ''}" data-claim-tab-filter="${escapeHtml(item.id)}" type="button">${escapeHtml(item.sheetName)} (${cnt})</button>`);
+        }
+      });
+      pillsWrap.innerHTML = pills.join('');
+    }
+
+    const q = (document.getElementById('claimSearchInput')?.value || '').trim().toLowerCase();
+    const visible = scoped.filter((e) => {
+      if (claimTabFilterVal !== 'all' && e.bqId !== claimTabFilterVal) return false;
+      if (!q) return true;
+      return `${e.dmaCode} ${e.zoneText} ${e.sn} ${e.bq.sheetName} ${e.bq.bqCode} ${e.damageText} ${e.wilayah}`.toLowerCase().includes(q);
+    });
+
+    const listWrap = document.getElementById('claimsListWrap');
+    if (!listWrap) return;
+    if (visible.length === 0) {
+      listWrap.innerHTML = `
+        <div class="card empty-state" style="grid-column:1 / -1;">
+          <strong>Tiada rekod tuntutan ditemui</strong>
+          <p style="margin:6px 0 12px;">Klik butang <strong>+ Isi Borang Tuntutan</strong> untuk masukkan tarikh, zon, SN, komponen BQ &amp; gambar Sebelum/Selepas — kemudian klik <strong>Auto-Fill</strong> untuk terus masukkan ke dalam fail Excel.</p>
+          <button class="btn btn-primary btn-sm" id="btnEmptyNewClaim" type="button">+ Isi Borang Tuntutan Pertama</button>
+        </div>
+      `;
+      document.getElementById('btnEmptyNewClaim')?.addEventListener('click', () => openClaimModal());
+      return;
+    }
+
+    listWrap.innerHTML = visible.map((ent) => {
+      const dStr = ent.dateObj
+        ? `${String(ent.dateObj.getDate()).padStart(2, '0')}/${String(ent.dateObj.getMonth() + 1).padStart(2, '0')}/${String(ent.dateObj.getFullYear()).slice(-2)}`
+        : '—';
+      const beforeHtml = ent.beforePhotoLocal
+        ? `<img src="${ent.beforePhotoLocal}" alt="Foto Sebelum" data-open-lightbox="${escapeHtml(ent.beforePhotoLocal)}" data-lightbox-cap="SEBELUM — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
+        : `<div class="claim-photo-empty">${ent.beforePhotoDriveId ? '☁️ Tersimpan di Drive' : 'Tiada gambar'}</div>`;
+      const afterHtml = ent.afterPhotoLocal
+        ? `<img src="${ent.afterPhotoLocal}" alt="Foto Selepas" data-open-lightbox="${escapeHtml(ent.afterPhotoLocal)}" data-lightbox-cap="SELEPAS — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
+        : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '☁️ Tersimpan di Drive' : 'Tiada gambar'}</div>`;
+
+      const editBtn = ent.source === 'standalone'
+        ? `<button class="btn btn-xs btn-secondary" data-edit-claim="${escapeHtml(ent.entryId)}" type="button">Edit / Foto</button>`
+        : `<button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.entryId)}" data-logger-id="${escapeHtml(ent.loggerId)}" data-open-tab="1" type="button">Edit Rekod Pembaikan</button>`;
+      const delBtn = ent.source === 'standalone'
+        ? `<button class="btn btn-xs btn-ghost text-danger" data-delete-claim="${escapeHtml(ent.entryId)}" type="button">Padam</button>`
+        : '';
+
+      return `
+        <div class="claim-entry-card">
+          <div class="claim-entry-head">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="chip chip-info">Tab: ${escapeHtml(ent.bq.sheetName)}</span>
+                <span class="logger-code">BQ ${escapeHtml(ent.bq.bqCode)}</span>
+              </div>
+              <div style="font-weight:800;font-size:14.5px;margin-top:5px;">${escapeHtml(ent.zoneText)}</div>
+            </div>
+            <span class="badge badge-normal">${escapeHtml(dStr)}</span>
+          </div>
+
+          <div class="claim-entry-meta">
+            <span><strong>SN:</strong> ${escapeHtml(ent.sn || '—')}</span>
+            <span>·</span>
+            <span><strong>Kerosakan:</strong> ${escapeHtml(ent.damageText)}</span>
+            <span>·</span>
+            <span><strong>Wilayah:</strong> ${escapeHtml(ent.wilayah)}</span>
+          </div>
+
+          <div class="claim-photo-pair">
+            <div class="claim-photo-slot">
+              <div class="claim-photo-slot-label">SEBELUM</div>
+              ${beforeHtml}
+            </div>
+            <div class="claim-photo-slot">
+              <div class="claim-photo-slot-label">SELEPAS</div>
+              ${afterHtml}
+            </div>
+          </div>
+
+          <div class="claim-entry-actions">
+            <span style="font-size:11.5px;color:var(--text-subtle);">${ent.source === 'standalone' ? 'Borang Tuntutan' : 'Dari Rekod Pembaikan'}${ent.submittedBy ? ` · ${escapeHtml(ent.submittedBy)}` : ''}</span>
+            <div class="btn-row">${editBtn}${delBtn}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function openClaimModal(editId = null) {
+    const form = document.getElementById('claimForm');
+    if (!form) return;
+    form.reset();
+    document.getElementById('cEntryId').value = '';
+    const menu = document.getElementById('cDmaComboMenu');
+    if (menu) menu.hidden = true;
+    pendingPhotos.claimBeforePhotos = [];
+    pendingPhotos.claimAfterPhotos = [];
+
+    const existing = editId
+      ? (state.claimEntries || []).find((c) => c.id === editId)
+      : null;
+
+    if (existing) {
+      document.getElementById('claimModalTitle').textContent = `Kemaskini Rekod Tuntutan — ${existing.dmaId || ''}`;
+      document.getElementById('cEntryId').value = existing.id;
+      document.getElementById('cDate').value = String(existing.date || '').slice(0, 10) || nowLocalInput().slice(0, 10);
+      document.getElementById('cWilayah').value = existing.wilayah || 'WTGH1';
+      document.getElementById('cDmaComboInput').value = existing.dmaId || '';
+      document.getElementById('cZoneName').value = existing.zoneName || '';
+      document.getElementById('cSerialNo').value = existing.serialNo || '';
+      document.getElementById('cDamageText').value = existing.damageText || '';
+      renderClaimItemsPickerInto('cClaimItemsGrid', existing.claimItems || []);
+      if (existing.beforePhoto) pendingPhotos.claimBeforePhotos = [existing.beforePhoto];
+      if (existing.afterPhoto) pendingPhotos.claimAfterPhotos = [existing.afterPhoto];
+    } else {
+      document.getElementById('claimModalTitle').textContent = 'Isi Borang Tuntutan Claim Instrumen';
+      document.getElementById('cDate').value = nowLocalInput().slice(0, 10);
+      const defaultWil = (gpsProfile.zone && ['WTGH1', 'WTGH2', 'W.Barat', 'W.Selatan', 'W.Utara'].includes(gpsProfile.zone))
+        ? gpsProfile.zone
+        : 'WTGH1';
+      document.getElementById('cWilayah').value = defaultWil;
+      renderClaimItemsPickerInto('cClaimItemsGrid', []);
+    }
+
+    renderPhotoPreviews('claimBeforePhotos', 'cBeforePhotoPreview');
+    renderPhotoPreviews('claimAfterPhotos', 'cAfterPhotoPreview');
+    showModal('claimModal');
+  }
+
+  function handleClaimSubmit(e) {
+    e.preventDefault();
+    const dateVal = document.getElementById('cDate').value.trim();
+    const wilayahVal = document.getElementById('cWilayah').value.trim() || 'WTGH1';
+    const rawDma = document.getElementById('cDmaComboInput').value.trim();
+    const dmaId = normalizeDmaCode(rawDma) || rawDma.toUpperCase();
+    const zoneName = document.getElementById('cZoneName').value.trim();
+    const serialNo = document.getElementById('cSerialNo').value.trim();
+    const damageText = document.getElementById('cDamageText').value.trim();
+    const claimItems = getSelectedClaimItemIds('cClaimItemsGrid');
+
+    if (!dateVal) {
+      showToast('Sila pilih tarikh penggantian.', 'error');
+      document.getElementById('cDate')?.focus();
+      return;
+    }
+    if (!dmaId) {
+      showToast('Sila pilih atau taip DMA ID.', 'error');
+      document.getElementById('cDmaComboInput')?.focus();
+      return;
+    }
+    if (!claimItems.length) {
+      showToast('Sila tandakan sekurang-kurangnya satu komponen BQ yang diganti.', 'error');
+      return;
+    }
+
+    if (!Array.isArray(state.claimEntries)) state.claimEntries = [];
+    const editId = document.getElementById('cEntryId').value.trim();
+    const existingIdx = editId ? state.claimEntries.findIndex((c) => c.id === editId) : -1;
+    const prev = existingIdx >= 0 ? state.claimEntries[existingIdx] : null;
+
+    const entry = {
+      id: editId || `CLM-${Date.now()}`,
+      createdAt: prev?.createdAt || new Date().toISOString(),
+      date: dateVal,
+      wilayah: wilayahVal,
+      dmaId,
+      zoneName,
+      serialNo,
+      damageText,
+      claimItems,
+      beforePhoto: pendingPhotos.claimBeforePhotos[0] || '',
+      afterPhoto: pendingPhotos.claimAfterPhotos[0] || '',
+      beforePhotoDriveId: prev?.beforePhotoDriveId || '',
+      afterPhotoDriveId: prev?.afterPhotoDriveId || '',
+      submittedBy: prev?.submittedBy || gpsProfile.name || '',
+      _localOnly: true,
+    };
+
+    if (existingIdx >= 0) {
+      state.claimEntries[existingIdx] = entry;
+    } else {
+      state.claimEntries.unshift(entry);
+    }
+
+    // Pastikan bulan baharu automatik kelihatan jika sedang tapis bulan lain
+    const entMonth = getDateMonthKey(entry.date);
+    if (claimViewMonthFilterVal !== 'all' && claimViewMonthFilterVal !== entMonth) {
+      claimViewMonthFilterVal = entMonth;
+    }
+
+    saveState();
+
+    const cleanEntry = { ...entry, beforePhoto: '', afterPhoto: '' };
+    delete cleanEntry._localOnly;
+    autoPushSheet({ action: 'upsertClaimEntry', entry: cleanEntry }, { confirmToast: false }).then((pushed) => {
+      if (pushed === true) {
+        entry._localOnly = false;
+        saveState();
+        if ((entry.beforePhoto || entry.afterPhoto) && sheetConfig.url && navigator.onLine !== false) {
+          fetch(sheetConfig.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'uploadStandaloneClaimPhotos',
+              token: sheetConfig.token || '',
+              entryId: entry.id,
+              dmaId: entry.dmaId,
+              beforePhotoBase64: entry.beforePhoto || '',
+              afterPhotoBase64: entry.afterPhoto || '',
+            }),
+          })
+            .then((r) => r.json())
+            .then((resp) => {
+              if (resp && resp.ok && (resp.beforePhotoDriveId || resp.afterPhotoDriveId)) {
+                if (resp.beforePhotoDriveId) entry.beforePhotoDriveId = resp.beforePhotoDriveId;
+                if (resp.afterPhotoDriveId) entry.afterPhotoDriveId = resp.afterPhotoDriveId;
+                saveState();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    });
+
+    hideModal('claimModal');
+    renderAll();
+    showToast(
+      existingIdx >= 0
+        ? '✓ Rekod tuntutan berjaya dikemaskini!'
+        : `✓ Rekod tuntutan ${dmaId} disimpan — sedia auto-fill ke fail Excel Claim!`,
+      'success'
+    );
+  }
+
+  function deleteStandaloneClaim(entryId) {
+    const entry = (state.claimEntries || []).find((c) => c.id === entryId);
+    if (!entry) return;
+    openConfirm(
+      'Padam Rekod Tuntutan?',
+      `Rekod tuntutan untuk ${entry.dmaId} (${entry.date}) akan dipadam daripada senarai claim.`,
+      () => {
+        state.claimEntries = (state.claimEntries || []).filter((c) => c.id !== entryId);
+        saveState();
+        autoPushSheet({ action: 'deleteClaimEntry', entryId });
+        renderAll();
+        showToast('Rekod tuntutan dipadam.', 'success');
+      }
+    );
   }
 
   function renderClaimReportSection(scopedList) {
@@ -3911,7 +4324,9 @@
                     <td style="text-align:center;font-weight:700;color:${hasBefore ? '#047857' : '#94a3b8'};">${hasBefore ? '✓ Ada' : '—'}</td>
                     <td style="text-align:center;font-weight:700;color:${hasAfter ? '#047857' : '#94a3b8'};">${hasAfter ? '✓ Ada' : '—'}</td>
                     <td class="no-print">
-                      <button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.rec.id)}" data-logger-id="${escapeHtml(ent.logger.id)}" data-open-tab="1" type="button">Edit / Foto</button>
+                      ${ent.source === 'standalone'
+                        ? `<button class="btn btn-xs btn-secondary" data-edit-claim="${escapeHtml(ent.entryId)}" type="button">Edit / Foto</button>`
+                        : `<button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.entryId)}" data-logger-id="${escapeHtml(ent.loggerId)}" data-open-tab="1" type="button">Edit / Foto</button>`}
                     </td>
                   </tr>
                 `;
@@ -3964,32 +4379,56 @@
     return 'jpeg';
   }
 
-  async function exportClaimWorkbookXlsx() {
-    if (!isAdminMode) {
-      showToast('Muat turun Borang Claim hanya dibenarkan dalam Mod Admin.', 'error');
-      return;
+  async function preloadClaimPhotosMap(entries) {
+    const photoCache = new Map();
+    for (const ent of entries) {
+      const bKey = `b:${ent.entryId}`;
+      if (!photoCache.has(bKey)) {
+        photoCache.set(bKey, await resolveClaimPhotoDataUrl(ent.beforePhotoLocal, ent.beforePhotoDriveId));
+      }
+      const aKey = `a:${ent.entryId}`;
+      if (!photoCache.has(aKey)) {
+        photoCache.set(aKey, await resolveClaimPhotoDataUrl(ent.afterPhotoLocal, ent.afterPhotoDriveId));
+      }
     }
+    return photoCache;
+  }
+
+  function downloadXlsxBuffer(buffer, filename) {
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  async function exportClaimWorkbookXlsx(opts = {}) {
     if (typeof window.ExcelJS === 'undefined') {
       showToast('Pustaka ExcelJS belum dimuatkan. Sila pastikan sambungan internet aktif dan segar semula halaman.', 'error');
       return;
     }
 
-    const btn = document.getElementById('btnDownloadClaimXlsx');
+    const monthKey = opts.monthKey !== undefined ? opts.monthKey : reportMonthFilter;
+    const wilayahFilter = opts.wilayahFilter !== undefined ? opts.wilayahFilter : claimWilayahFilterVal;
+    const interimText = opts.interimText !== undefined
+      ? opts.interimText
+      : (document.getElementById('claimInterimInput')?.value || '').trim();
+    const btn = document.getElementById(opts.triggerBtnId || 'btnDownloadClaimXlsx');
     const origText = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;
-      btn.textContent = '⏳ Menjana Borang Claim Excel...';
+      btn.textContent = '⏳ Menjana Fail Claim Excel...';
     }
 
     try {
-      const allList = getAllFaultRecords();
-      const scopedList = reportMonthFilter === 'all'
-        ? allList
-        : allList.filter(({ rec }) => getRecordMonthKey(rec) === reportMonthFilter);
-      const entries = getClaimEntriesForScope(scopedList);
-
-      const interimText = (document.getElementById('claimInterimInput')?.value || '').trim();
-      const wilayahTitle = CLAIM_WILAYAH_TITLES[claimWilayahFilterVal] || 'WILAYAH TENGAH 1';
+      const entries = getAllClaimEntries({ monthKey, wilayahFilter });
+      const wilayahTitle = CLAIM_WILAYAH_TITLES[wilayahFilter] || 'WILAYAH TENGAH 1';
 
       const wb = new window.ExcelJS.Workbook();
       wb.creator = 'LoggerTrack MY — Millenia Aqua Services Sdn. Bhd.';
@@ -4000,18 +4439,7 @@
         ? wb.addImage({ base64: logoDataUrl, extension: 'jpeg' })
         : null;
 
-      // Pra-muat semua foto Sebelum/Selepas secara teratur (termasuk foto dari Google Drive jika lintas peranti)
-      const photoCache = new Map();
-      for (const ent of entries) {
-        const bKey = `b:${ent.rec.id}`;
-        if (!photoCache.has(bKey)) {
-          photoCache.set(bKey, await resolveClaimPhotoDataUrl(ent.beforePhotoLocal, ent.beforePhotoDriveId));
-        }
-        const aKey = `a:${ent.rec.id}`;
-        if (!photoCache.has(aKey)) {
-          photoCache.set(aKey, await resolveClaimPhotoDataUrl(ent.afterPhotoLocal, ent.afterPhotoDriveId));
-        }
-      }
+      const photoCache = await preloadClaimPhotosMap(entries);
 
       const colWidths = [11.6, 8.7, 3.3, 9.7, 25.4, 8.7, 8.7, 12.4, 9.0, 13.7, 13.7, 9.7, 10.3, 8.7, 8.7];
       const thinSide = { style: 'thin', color: { argb: 'FF000000' } };
@@ -4196,7 +4624,7 @@
           applyBoxBorder(ws, r + 1, 11, r + 10, 15);
 
           if (ent) {
-            const bData = photoCache.get(`b:${ent.rec.id}`);
+            const bData = photoCache.get(`b:${ent.entryId}`);
             if (bData) {
               const imgId = wb.addImage({ base64: bData, extension: parseDataUrlExtension(bData) });
               ws.addImage(imgId, {
@@ -4205,7 +4633,7 @@
                 editAs: 'oneCell',
               });
             }
-            const aData = photoCache.get(`a:${ent.rec.id}`);
+            const aData = photoCache.get(`a:${ent.entryId}`);
             if (aData) {
               const imgId = wb.addImage({ base64: aData, extension: parseDataUrlExtension(aData) });
               ws.addImage(imgId, {
@@ -4219,33 +4647,247 @@
       });
 
       const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const monthSlug = reportMonthFilter === 'all' ? 'SEMUA' : reportMonthFilter;
-      const interimSlug = interimText ? interimText.replace(/[^A-Za-z0-9_-]+/g, '_') : 'DRAFT';
-      a.href = url;
-      a.download = `FOTO_CLAIM_INSTRUMEN_${interimSlug}_${monthSlug}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const monthSlug = monthKey === 'all' ? 'SEMUA' : monthKey;
+      const interimSlug = interimText ? interimText.replace(/[^A-Za-z0-9_-]+/g, '_') : 'BULANAN';
+      downloadXlsxBuffer(buffer, `FOTO_CLAIM_INSTRUMEN_${interimSlug}_${monthSlug}.xlsx`);
 
       showToast(
         entries.length
-          ? `✓ Borang Claim Excel berjaya dimuat turun (${entries.length} item diisi automatik)!`
-          : '✓ Templat Borang Claim Excel 12 tab dimuat turun (tiada item BQ ditandakan bagi tempoh ini).',
+          ? `✓ Fail Claim Excel berjaya dimuat turun (${entries.length} item diisi automatik)!`
+          : '✓ Templat Fail Claim Excel 12 tab dimuat turun (tiada rekod tuntutan bagi tempoh ini).',
         'success'
       );
     } catch (err) {
-      showToast(`Gagal menjana Borang Claim Excel: ${err.message}`, 'error');
+      showToast(`Gagal menjana Fail Claim Excel: ${err.message}`, 'error');
     } finally {
       if (btn) {
         btn.disabled = false;
         btn.textContent = origText;
       }
+    }
+  }
+
+  // Auto-Fill Terus ke dalam Fail Excel Claim Sedia Ada (.xlsx) tanpa ubah format/logo/rekod lama
+  async function autoFillExistingClaimWorkbookXlsx(file, opts = {}) {
+    if (!file) return;
+    if (typeof window.ExcelJS === 'undefined') {
+      showToast('Pustaka ExcelJS belum dimuatkan. Sila pastikan sambungan internet aktif dan segar semula halaman.', 'error');
+      return;
+    }
+
+    const monthKey = opts.monthKey !== undefined ? opts.monthKey : claimViewMonthFilterVal;
+    const wilayahFilter = opts.wilayahFilter !== undefined ? opts.wilayahFilter : claimViewWilayahFilterVal;
+    const interimText = opts.interimText !== undefined
+      ? opts.interimText
+      : (document.getElementById('claimViewInterimInput')?.value || document.getElementById('claimInterimInput')?.value || '').trim();
+
+    const entries = getAllClaimEntries({ monthKey, wilayahFilter });
+    if (entries.length === 0) {
+      showToast('Tiada rekod tuntutan dalam aplikasi untuk diisi ke dalam fail Excel bagi bulan/wilayah dipilih.', 'error');
+      return;
+    }
+
+    showToast('⏳ Membaca fail Excel & mengisi rekod tuntutan secara automatik...', 'info');
+
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const wb = new window.ExcelJS.Workbook();
+      await wb.xlsx.load(arrayBuf);
+
+      const photoCache = await preloadClaimPhotosMap(entries);
+      const thinSide = { style: 'thin', color: { argb: 'FF000000' } };
+      const allThin = { top: thinSide, left: thinSide, bottom: thinSide, right: thinSide };
+
+      const cellText = (ws, r, c) => {
+        const v = ws.getCell(r, c).value;
+        if (v === null || v === undefined) return '';
+        if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+        if (typeof v === 'object' && v.richText) return v.richText.map((x) => x.text || '').join('').trim();
+        if (typeof v === 'object' && v.result !== undefined) return String(v.result).trim();
+        return String(v).trim();
+      };
+
+      const applyBoxBorder = (ws, r1, c1, r2, c2) => {
+        for (let r = r1; r <= r2; r++) {
+          for (let c = c1; c <= c2; c++) {
+            const cell = ws.getCell(r, c);
+            const cur = cell.border ? { ...cell.border } : {};
+            if (r === r1) cur.top = thinSide;
+            if (r === r2) cur.bottom = thinSide;
+            if (c === c1) cur.left = thinSide;
+            if (c === c2) cur.right = thinSide;
+            cell.border = cur;
+          }
+        }
+      };
+
+      const ensureBlockStructure = (ws, r) => {
+        // Jika baris header r sudah mengandungi 'TARIKH', blok templat sudah wujud — jangan merge semula
+        if (cellText(ws, r, 1).toUpperCase().includes('TARIKH')) return;
+        ws.getRow(r).height = 24;
+        for (let dr = 1; dr <= 10; dr++) {
+          ws.getRow(r + dr).height = dr <= 2 ? 22.9 : 19.2;
+        }
+        try { ws.mergeCells(r, 2, r, 5); } catch (e) {}
+        try { ws.mergeCells(r, 6, r, 10); } catch (e) {}
+        try { ws.mergeCells(r, 11, r, 15); } catch (e) {}
+        [
+          { col: 1, text: 'TARIKH' },
+          { col: 2, text: 'KETERANGAN' },
+          { col: 6, text: 'SEBELUM' },
+          { col: 11, text: 'SELEPAS' },
+        ].forEach((h) => {
+          const cell = ws.getCell(r, h.col);
+          cell.value = h.text;
+          cell.font = { name: 'Calibri', size: 11, bold: true };
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+        for (let c = 1; c <= 15; c++) {
+          const cell = ws.getCell(r, c);
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB4C7E7' } };
+          cell.border = allThin;
+        }
+        try { ws.mergeCells(r + 1, 1, r + 10, 1); } catch (e) {}
+        try { ws.mergeCells(r + 1, 4, r + 1, 5); } catch (e) {}
+        try { ws.mergeCells(r + 3, 4, r + 3, 5); } catch (e) {}
+        try { ws.mergeCells(r + 6, 4, r + 6, 5); } catch (e) {}
+        try { ws.mergeCells(r + 1, 6, r + 10, 10); } catch (e) {}
+        try { ws.mergeCells(r + 1, 11, r + 10, 15); } catch (e) {}
+
+        ws.getCell(r + 1, 2).value = 'ZON:';
+        ws.getCell(r + 1, 2).font = { name: 'Calibri', size: 11, bold: true };
+        ws.getCell(r + 3, 2).value = 'SN : ';
+        ws.getCell(r + 3, 2).font = { name: 'Calibri', size: 11, bold: true };
+        ws.getCell(r + 5, 2).value = 'JENIS KEROSAKAN:';
+        ws.getCell(r + 5, 2).font = { name: 'Calibri', size: 11, bold: true };
+
+        applyBoxBorder(ws, r + 1, 1, r + 10, 1);
+        applyBoxBorder(ws, r + 1, 2, r + 10, 5);
+        applyBoxBorder(ws, r + 1, 6, r + 10, 10);
+        applyBoxBorder(ws, r + 1, 11, r + 10, 15);
+      };
+
+      let filledCount = 0;
+      let skippedDupCount = 0;
+
+      BQ_CLAIM_ITEMS.forEach((bq) => {
+        const sheetEntries = entries.filter((e) => e.bqId === bq.id);
+        if (!sheetEntries.length) return;
+
+        let ws = wb.getWorksheet(bq.sheetName);
+        if (!ws) {
+          const targetLower = bq.sheetName.toLowerCase().trim();
+          ws = wb.worksheets.find((s) => String(s.name || '').toLowerCase().trim() === targetLower);
+        }
+        if (!ws) return;
+
+        if (interimText) {
+          ws.getCell('C13').value = interimText;
+        }
+
+        // Imbas blok 11-baris sedia ada (bermula baris 16) untuk kesan blok terisi & elak duplikasi
+        const existingKeys = new Set();
+        const occupiedBlocks = new Set();
+        const maxScan = Math.max(ws.rowCount + 33, 250);
+        for (let r = 16; r <= maxScan; r += 11) {
+          const dVal = cellText(ws, r + 1, 1);
+          const zVal = cellText(ws, r + 1, 4);
+          const sVal = cellText(ws, r + 3, 4);
+          if (dVal || zVal || sVal) {
+            occupiedBlocks.add(r);
+            existingKeys.add(`${zVal.toUpperCase()}|${sVal.toUpperCase()}|${dVal}`);
+          }
+        }
+
+        let nextRow = 16;
+        let lastFilledEnd = 0;
+
+        sheetEntries.forEach((ent) => {
+          const entDateIso = ent.dateObj
+            ? `${ent.dateObj.getFullYear()}-${String(ent.dateObj.getMonth() + 1).padStart(2, '0')}-${String(ent.dateObj.getDate()).padStart(2, '0')}`
+            : '';
+          const dupKey = `${ent.zoneText.toUpperCase()}|${ent.sn.toUpperCase()}|${entDateIso}`;
+          if (existingKeys.has(dupKey)) {
+            skippedDupCount++;
+            return;
+          }
+
+          while (occupiedBlocks.has(nextRow)) {
+            nextRow += 11;
+          }
+          const r = nextRow;
+          occupiedBlocks.add(r);
+          existingKeys.add(dupKey);
+          nextRow += 11;
+          lastFilledEnd = Math.max(lastFilledEnd, r + 10);
+
+          ensureBlockStructure(ws, r);
+
+          const cDate = ws.getCell(r + 1, 1);
+          if (ent.dateObj) {
+            cDate.value = new Date(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate());
+            cDate.numFmt = 'dd/mm/yy';
+          }
+          cDate.font = { name: 'Calibri', size: 11, bold: true };
+          cDate.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          const cZone = ws.getCell(r + 1, 4);
+          cZone.value = ent.zoneText;
+          cZone.font = { name: 'Calibri', size: 11, bold: true };
+          cZone.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+          const cSn = ws.getCell(r + 3, 4);
+          cSn.value = ent.sn;
+          cSn.font = { name: 'Calibri', size: 11, bold: true };
+          cSn.alignment = { horizontal: 'left', vertical: 'middle' };
+
+          const cDmg = ws.getCell(r + 6, 4);
+          cDmg.value = ent.damageText;
+          cDmg.font = { name: 'Calibri', size: 11, bold: true };
+          cDmg.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+          const bData = photoCache.get(`b:${ent.entryId}`);
+          if (bData) {
+            const imgId = wb.addImage({ base64: bData, extension: parseDataUrlExtension(bData) });
+            ws.addImage(imgId, {
+              tl: { col: 5.12, row: r + 0.15 },
+              br: { col: 9.88, row: r + 9.85 },
+              editAs: 'oneCell',
+            });
+          }
+          const aData = photoCache.get(`a:${ent.entryId}`);
+          if (aData) {
+            const imgId = wb.addImage({ base64: aData, extension: parseDataUrlExtension(aData) });
+            ws.addImage(imgId, {
+              tl: { col: 10.12, row: r + 0.15 },
+              br: { col: 14.88, row: r + 9.85 },
+              editAs: 'oneCell',
+            });
+          }
+          filledCount++;
+        });
+
+        if (lastFilledEnd > 0 && ws.pageSetup && ws.pageSetup.printArea) {
+          const m = String(ws.pageSetup.printArea).match(/O\$?(\d+)/i);
+          const curMax = m ? parseInt(m[1], 10) : 70;
+          if (lastFilledEnd > curMax) {
+            ws.pageSetup.printArea = `A1:O${lastFilledEnd}`;
+          }
+        }
+      });
+
+      const outBuf = await wb.xlsx.writeBuffer();
+      const baseName = file.name.replace(/\.xlsx$/i, '');
+      downloadXlsxBuffer(outBuf, `${baseName}_AUTOFILL.xlsx`);
+
+      showToast(
+        filledCount > 0
+          ? `✓ Berjaya auto-fill ${filledCount} item baharu ke dalam "${file.name}"${skippedDupCount ? ` (${skippedDupCount} item sedia ada dilangkau)` : ''}!`
+          : `Semua ${skippedDupCount} item telah pun wujud dalam "${file.name}". Fail disimpan semula tanpa duplikasi.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(`Gagal auto-fill fail Excel: ${err.message}`, 'error');
     }
   }
 
@@ -4271,8 +4913,11 @@
   function renderReports() {
     const allList = getAllFaultRecords();
 
-    // Populate month filter dropdown dynamically
-    const monthKeys = [...new Set(allList.map(({ rec }) => getRecordMonthKey(rec)))]
+    // Populate month filter dropdown dynamically (termasuk bulan daripada Borang Tuntutan Claim)
+    const claimMonthKeys = (Array.isArray(state.claimEntries) ? state.claimEntries : [])
+      .map((ce) => getDateMonthKey(ce.date || ce.createdAt))
+      .filter((k) => k && k !== 'lain');
+    const monthKeys = [...new Set([...allList.map(({ rec }) => getRecordMonthKey(rec)), ...claimMonthKeys])]
       .filter(Boolean)
       .sort((a, b) => b.localeCompare(a));
 
@@ -5577,6 +6222,8 @@
     ['btnQuickFaultSidebar', 'btnQuickFaultTop'].forEach((id) => {
       document.getElementById(id).addEventListener('click', () => openFaultModal());
     });
+    document.getElementById('btnQuickClaimTop')?.addEventListener('click', () => openClaimModal());
+    document.getElementById('btnNewClaimEntry')?.addEventListener('click', () => openClaimModal());
     ['btnAddLoggerTop', 'btnAddLoggerLoc'].forEach((id) => {
       document.getElementById(id)?.addEventListener('click', () => openLoggerModal());
     });
@@ -6160,7 +6807,88 @@
       claimWilayahFilterVal = e.target.value || 'all';
       renderReports();
     });
-    document.getElementById('btnDownloadClaimXlsx')?.addEventListener('click', exportClaimWorkbookXlsx);
+    document.getElementById('btnDownloadClaimXlsx')?.addEventListener('click', () => {
+      exportClaimWorkbookXlsx({
+        monthKey: reportMonthFilter,
+        wilayahFilter: claimWilayahFilterVal,
+        interimText: (document.getElementById('claimInterimInput')?.value || '').trim(),
+        triggerBtnId: 'btnDownloadClaimXlsx',
+      });
+    });
+    document.getElementById('inputReportClaimExistingXlsx')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) {
+        autoFillExistingClaimWorkbookXlsx(f, {
+          monthKey: reportMonthFilter,
+          wilayahFilter: claimWilayahFilterVal,
+          interimText: (document.getElementById('claimInterimInput')?.value || '').trim(),
+        });
+      }
+      e.target.value = '';
+    });
+
+    // Dedicated Tuntutan Claim View & Form Controls
+    document.getElementById('claimViewMonthFilter')?.addEventListener('change', (e) => {
+      claimViewMonthFilterVal = e.target.value || 'all';
+      renderClaimsView();
+    });
+    document.getElementById('claimViewWilayahFilter')?.addEventListener('change', (e) => {
+      claimViewWilayahFilterVal = e.target.value || 'all';
+      renderClaimsView();
+    });
+    document.getElementById('claimSearchInput')?.addEventListener('input', renderClaimsView);
+    document.getElementById('btnClaimAutofillDownload')?.addEventListener('click', () => {
+      exportClaimWorkbookXlsx({
+        monthKey: claimViewMonthFilterVal,
+        wilayahFilter: claimViewWilayahFilterVal,
+        interimText: (document.getElementById('claimViewInterimInput')?.value || '').trim(),
+        triggerBtnId: 'btnClaimAutofillDownload',
+      });
+    });
+    document.getElementById('inputClaimExistingXlsx')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) {
+        autoFillExistingClaimWorkbookXlsx(f, {
+          monthKey: claimViewMonthFilterVal,
+          wilayahFilter: claimViewWilayahFilterVal,
+          interimText: (document.getElementById('claimViewInterimInput')?.value || '').trim(),
+        });
+      }
+      e.target.value = '';
+    });
+    document.getElementById('claimForm')?.addEventListener('submit', handleClaimSubmit);
+    document.getElementById('cBeforePhotoInput')?.addEventListener('change', (e) => {
+      pendingPhotos.claimBeforePhotos = [];
+      handlePhotoInput(e.target, 'claimBeforePhotos', 'cBeforePhotoPreview');
+    });
+    document.getElementById('cAfterPhotoInput')?.addEventListener('change', (e) => {
+      pendingPhotos.claimAfterPhotos = [];
+      handlePhotoInput(e.target, 'claimAfterPhotos', 'cAfterPhotoPreview');
+    });
+    document.getElementById('cClaimItemsGrid')?.addEventListener('change', (e) => {
+      if (!e.target.classList.contains('claim-bq-checkbox')) return;
+      const lbl = e.target.closest('.claim-bq-opt');
+      if (lbl) lbl.classList.toggle('is-checked', e.target.checked);
+    });
+    bindDmaCombobox({
+      inputId: 'cDmaComboInput',
+      toggleId: 'cDmaComboToggle',
+      menuId: 'cDmaComboMenu',
+      includeRegistered: true,
+      onPick: (val) => {
+        const code = normalizeDmaCode(val) || val.toUpperCase();
+        const reg = state.loggers.find((l) => normalizeDmaCode(l.id) === code);
+        const gis = lookupGisDma(code);
+        const snEl = document.getElementById('cSerialNo');
+        const wilEl = document.getElementById('cWilayah');
+        if (snEl && !snEl.value) {
+          snEl.value = reg?.serialNo || gis?.serial || '';
+        }
+        if (wilEl && reg?.location?.name && Array.from(wilEl.options).some((o) => o.value === reg.location.name)) {
+          wilEl.value = reg.location.name;
+        }
+      },
+    });
     document.getElementById('fClaimItemsGrid')?.addEventListener('change', (e) => {
       if (!e.target.classList.contains('claim-bq-checkbox')) return;
       const lbl = e.target.closest('.claim-bq-opt');
@@ -6313,12 +7041,36 @@
         return;
       }
 
+      const claimTabPill = e.target.closest('[data-claim-tab-filter]');
+      if (claimTabPill) {
+        claimTabFilterVal = claimTabPill.dataset.claimTabFilter || 'all';
+        renderClaimsView();
+        return;
+      }
+
+      const editClaimBtn = e.target.closest('[data-edit-claim]');
+      if (editClaimBtn) {
+        openClaimModal(editClaimBtn.dataset.editClaim);
+        return;
+      }
+
+      const delClaimBtn = e.target.closest('[data-delete-claim]');
+      if (delClaimBtn) {
+        deleteStandaloneClaim(delClaimBtn.dataset.deleteClaim);
+        return;
+      }
+
       const remPhoto = e.target.closest('[data-remove-photo]');
       if (remPhoto) {
         const key = remPhoto.dataset.removePhoto;
         const idx = parseInt(remPhoto.dataset.photoIdx, 10);
         pendingPhotos[key].splice(idx, 1);
-        const mapId = { faultPhotos: 'fFaultPhotoPreview', repairPhotos: 'fRepairPhotoPreview' };
+        const mapId = {
+          faultPhotos: 'fFaultPhotoPreview',
+          repairPhotos: 'fRepairPhotoPreview',
+          claimBeforePhotos: 'cBeforePhotoPreview',
+          claimAfterPhotos: 'cAfterPhotoPreview',
+        };
         renderPhotoPreviews(key, mapId[key]);
         return;
       }

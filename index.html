@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46u" />
+  <link rel="stylesheet" href="styles.css?v=46v" />
 </head>
 <body>
   <div class="app-shell">
@@ -50,6 +50,11 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4m0 4h.01"/></svg>
           <span>Rekod Kerosakan</span>
           <span class="nav-badge" id="navFaultBadge">0</span>
+        </button>
+        <button class="nav-item" data-view="claims" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+          <span>Tuntutan Claim</span>
+          <span class="nav-badge nav-badge-blue" id="navClaimBadge">0</span>
         </button>
         <button class="nav-item" data-view="loggers" type="button">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
@@ -113,6 +118,9 @@
           <button class="btn btn-secondary role-pill-top" id="btnRoleSwitchTop" type="button" title="Tukar mod akses Juruteknik / Admin">
             <span class="role-icon" aria-hidden="true">🔒</span>
             <span class="hide-xs role-text">Juruteknik</span>
+          </button>
+          <button class="btn btn-primary" id="btnQuickClaimTop" type="button" title="Isi Borang Tuntutan Claim Baharu">
+            <span>+ Claim</span>
           </button>
           <button class="btn btn-danger" id="btnQuickFaultTop" type="button">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4m0 4h.01"/></svg>
@@ -314,6 +322,65 @@
           </div>
 
           <div id="faultsList" class="fault-cards-grid"></div>
+        </section>
+
+        <!-- VIEW 2B: TUNTUTAN CLAIM BULANAN (AUTO-FILL KE FAIL EXCEL) -->
+        <section class="view" id="view-claims">
+          <div class="card claim-hero-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📋 Borang Tuntutan Claim Bulanan (Auto-Fill Excel)</h2>
+                <p class="card-desc">Isi rekod penukaran komponen &amp; gambar Sebelum/Selepas melalui aplikasi, kemudian auto-fill terus ke fail Excel 12 tab untuk dihantar sebulan sekali kepada Unit Kontrak.</p>
+              </div>
+              <button class="btn btn-primary" id="btnNewClaimEntry" type="button">+ Isi Borang Tuntutan</button>
+            </div>
+
+            <div class="claim-monthly-bar">
+              <div class="form-group">
+                <label for="claimViewMonthFilter">Bulan Tuntutan</label>
+                <select id="claimViewMonthFilter">
+                  <option value="all">Semua Bulan</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="claimViewInterimInput">Bil. Interim</label>
+                <input type="text" id="claimViewInterimInput" placeholder="cth: INTERIM 12 / DIS 2026" />
+              </div>
+              <div class="form-group">
+                <label for="claimViewWilayahFilter">Wilayah (Tajuk Borang)</label>
+                <select id="claimViewWilayahFilter">
+                  <option value="all">Semua Wilayah (Tajuk: WILAYAH TENGAH 1)</option>
+                  <option value="WTGH1">WTGH1 — WILAYAH TENGAH 1</option>
+                  <option value="WTGH2">WTGH2 — WILAYAH TENGAH 2</option>
+                  <option value="W.Barat">W.Barat — WILAYAH BARAT</option>
+                  <option value="W.Selatan">W.Selatan — WILAYAH SELATAN</option>
+                  <option value="W.Utara">W.Utara — WILAYAH UTARA</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="claim-export-actions">
+              <button class="btn btn-primary" id="btnClaimAutofillDownload" type="button">
+                📥 Auto-Fill &amp; Muat Turun Fail Claim (.xlsx)
+              </button>
+              <label class="btn btn-secondary file-btn" title="Pilih fail Excel borang claim sedia ada (.xlsx) dari peranti anda untuk diisi automatik tanpa ubah format asal">
+                📂 Auto-Fill Terus ke Fail Excel Sedia Ada (.xlsx)
+                <input type="file" id="inputClaimExistingXlsx" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+              </label>
+            </div>
+
+            <div class="claim-readiness-strip" id="claimReadinessStrip"></div>
+          </div>
+
+          <div class="toolbar card" style="margin-top:14px;">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="search" id="claimSearchInput" placeholder="Cari DMA ID, zon, no. siri (SN), komponen BQ..." />
+            </div>
+            <div class="filter-pills" id="claimTabFilterPills"></div>
+          </div>
+
+          <div id="claimsListWrap" class="claims-cards-grid"></div>
         </section>
 
         <!-- VIEW 3: LOGGERS INVENTORY -->
@@ -667,7 +734,13 @@
                   </select>
                 </div>
                 <div class="form-group claim-export-col">
-                  <button class="btn btn-primary" id="btnDownloadClaimXlsx" type="button">📥 Muat Turun Borang Claim Excel (.xlsx)</button>
+                  <div class="btn-row">
+                    <button class="btn btn-primary" id="btnDownloadClaimXlsx" type="button">📥 Muat Turun Fail Claim (.xlsx)</button>
+                    <label class="btn btn-secondary file-btn">
+                      📂 Auto-Fill ke Fail Sedia Ada
+                      <input type="file" id="inputReportClaimExistingXlsx" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -711,6 +784,10 @@
       <button class="bottom-nav-item" data-view="faults" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4m0 4h.01"/></svg>
         <span>Kerosakan</span>
+      </button>
+      <button class="bottom-nav-item" data-view="claims" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+        <span>Claim</span>
       </button>
       <button class="bottom-nav-item" data-view="loggers" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
@@ -1261,6 +1338,91 @@
     </div>
   </div>
 
+  <!-- MODAL 8: BORANG TUNTUTAN CLAIM KHUSUS (AUTO-FILL KE FAIL EXCEL, TIADA HARGA RM) -->
+  <div class="modal-backdrop" id="claimModal" hidden aria-hidden="true">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="claimModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="claimModalTitle">Borang Tuntutan Claim Instrumen</h2>
+          <p class="modal-subtitle">Isi maklumat penggantian &amp; gambar Sebelum/Selepas — akan diisi automatik ke dalam fail Excel Claim bulanan</p>
+        </div>
+        <button class="icon-btn" data-close-modal="claimModal" type="button" aria-label="Tutup">✕</button>
+      </div>
+
+      <form id="claimForm" class="modal-body" novalidate>
+        <input type="hidden" id="cEntryId" />
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="cDate">Tarikh Penggantian <span class="req">*</span></label>
+            <input type="date" id="cDate" required />
+          </div>
+
+          <div class="form-group">
+            <label for="cWilayah">Wilayah <span class="req">*</span></label>
+            <select id="cWilayah" required>
+              <option value="WTGH1">WTGH1 (Wilayah Tengah 1)</option>
+              <option value="WTGH2">WTGH2 (Wilayah Tengah 2)</option>
+              <option value="W.Barat">W.Barat (Wilayah Barat)</option>
+              <option value="W.Selatan">W.Selatan (Wilayah Selatan)</option>
+              <option value="W.Utara">W.Utara (Wilayah Utara)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cDmaComboInput">DMA ID <span class="req">*</span></label>
+            <div class="dma-combo-wrap" id="cDmaComboWrap">
+              <input type="text" id="cDmaComboInput" autocomplete="off" placeholder="Pilih atau taip kod DMA (cth: IP288, AT001)..." required />
+              <button class="dma-combo-toggle" id="cDmaComboToggle" type="button" tabindex="-1" aria-label="Buka senarai DMA">▾</button>
+              <div class="dma-combo-menu" id="cDmaComboMenu" hidden></div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cZoneName">Nama Kawasan / Zon Tapak (ruangan ZON:)</label>
+            <input type="text" id="cZoneName" placeholder="cth: BANDAR SIBER / RPT JELAPANG BARU" />
+          </div>
+
+          <div class="form-group">
+            <label for="cSerialNo">No. Siri / SN Logger (ruangan SN :)</label>
+            <input type="text" id="cSerialNo" placeholder="cth: 184930 / 123252" />
+          </div>
+
+          <div class="form-group">
+            <label for="cDamageText">Jenis Kerosakan / Catatan (pilihan)</label>
+            <input type="text" id="cDamageText" placeholder="Auto ikut komponen BQ (cth: PENUKARAN BATERI)" />
+          </div>
+
+          <div class="form-group span-2">
+            <label>Komponen BQ Diganti (boleh pilih lebih dari satu) <span class="req">*</span></label>
+            <div class="claim-bq-grid" id="cClaimItemsGrid"></div>
+            <small class="form-hint">Setiap komponen yang ditandakan akan diisi secara automatik ke dalam tab Excel yang sepadan.</small>
+          </div>
+
+          <div class="form-group">
+            <label>Gambar SEBELUM (untuk kolum SEBELUM)</label>
+            <div class="photo-uploader" data-photo-target="claimBeforePhoto">
+              <input type="file" accept="image/*" class="photo-input" id="cBeforePhotoInput" />
+              <div class="photo-preview" id="cBeforePhotoPreview"></div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Gambar SELEPAS (untuk kolum SELEPAS)</label>
+            <div class="photo-uploader" data-photo-target="claimAfterPhoto">
+              <input type="file" accept="image/*" class="photo-input" id="cAfterPhotoInput" />
+              <div class="photo-preview" id="cAfterPhotoPreview"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn btn-ghost" data-close-modal="claimModal" type="button">Batal</button>
+          <button class="btn btn-primary" type="submit">Simpan Rekod Tuntutan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- PHOTO LIGHTBOX -->
   <div class="lightbox" id="lightbox" hidden aria-hidden="true">
     <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Tutup gambar">✕</button>
@@ -1276,7 +1438,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-  <script src="dma-coordinates.js?v=46u"></script>
-  <script src="app.js?v=46u"></script>
+  <script src="dma-coordinates.js?v=46v"></script>
+  <script src="app.js?v=46v"></script>
 </body>
 </html>

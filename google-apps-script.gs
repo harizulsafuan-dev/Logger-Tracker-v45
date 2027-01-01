@@ -31,7 +31,23 @@ const SHEET_GPS_HISTORY = 'SejarahGPS';
 const SHEET_GPS_SETTINGS = 'TetapanGPS';
 const SHEET_STAFF_PROFILES = 'ProfilStaf';
 const SHEET_CLAIMS = 'TuntutanClaim';
+const SHEET_STANDALONE_CLAIMS = 'BorangClaim';
 const DRIVE_CLAIM_PHOTO_FOLDER = 'LoggerTrack_Claim_Photos';
+
+const STANDALONE_CLAIM_HEADERS = [
+  'ID_Claim',
+  'Tarikh',
+  'Wilayah',
+  'DMA_ID',
+  'Nama_Zon',
+  'No_Siri',
+  'Jenis_Kerosakan',
+  'Claim_Items_BQ',
+  'Foto_Sebelum_ID',
+  'Foto_Selepas_ID',
+  'Dihantar_Oleh',
+  'Created_At',
+];
 
 const BQ_CATALOG_GS = {
   bateri_transmitter: { sheetName: 'Bateri Transmitter', bqCode: '6.2.(i)', unitPrice: 450, faultLabel: 'PENUKARAN BATERI TRANSMITTER' },
@@ -697,6 +713,67 @@ function buildStateFromSheets(ss) {
   return loggers;
 }
 
+function getStandaloneClaimsList(ss) {
+  const sh = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
+  return readRows(sh, STANDALONE_CLAIM_HEADERS).map((r) => {
+    const rawItems = String(r.Claim_Items_BQ || '').trim();
+    return {
+      id: r.ID_Claim,
+      date: String(r.Tarikh || '').slice(0, 10),
+      wilayah: r.Wilayah || 'WTGH1',
+      dmaId: r.DMA_ID || '',
+      zoneName: r.Nama_Zon || '',
+      serialNo: r.No_Siri || '',
+      damageText: r.Jenis_Kerosakan || '',
+      claimItems: rawItems ? rawItems.split(/[;,]+/).map((s) => s.trim()).filter(Boolean) : [],
+      beforePhotoDriveId: r.Foto_Sebelum_ID || '',
+      afterPhotoDriveId: r.Foto_Selepas_ID || '',
+      submittedBy: r.Dihantar_Oleh || '',
+      createdAt: r.Created_At || '',
+    };
+  });
+}
+
+function syncStandaloneClaimToSummarySheet(ss, entry) {
+  const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+  deleteClaimRowsForRecord(shClaims, entry.id);
+  const rawItems = Array.isArray(entry.claimItems)
+    ? entry.claimItems
+    : String(entry.claimItems || '').split(/[;,]+/).map((s) => s.trim()).filter(Boolean);
+  if (!rawItems.length) return;
+
+  const dmaCode = String(entry.dmaId || '').trim().toUpperCase();
+  const zonExtra = String(entry.zoneName || '').trim().toUpperCase();
+  const zonClaim = zonExtra
+    ? (zonExtra.indexOf(dmaCode) === 0 ? zonExtra : (dmaCode + ' ' + zonExtra).trim())
+    : dmaCode;
+  const sn = String(entry.serialNo || '').trim();
+  const tarikh = String(entry.date || '').slice(0, 10);
+  const customDmg = String(entry.damageText || '').trim().toUpperCase();
+  const nowIso = new Date().toISOString();
+
+  rawItems.forEach((bqId) => {
+    const bq = BQ_CATALOG_GS[bqId];
+    if (!bq) return;
+    shClaims.appendRow([
+      String(entry.id || '') + '__' + bqId,
+      String(entry.id || ''),
+      tarikh,
+      dmaCode,
+      zonClaim,
+      sn,
+      bq.sheetName,
+      bq.bqCode,
+      customDmg || bq.faultLabel,
+      String(entry.wilayah || 'WTGH1'),
+      String(bq.unitPrice),
+      driveFileUrl(entry.beforePhotoDriveId || ''),
+      driveFileUrl(entry.afterPhotoDriveId || ''),
+      nowIso,
+    ]);
+  });
+}
+
 function getLiveStaffList(ss) {
   const shLive = ensureSheet(ss, SHEET_LIVE_GPS, LIVE_GPS_HEADERS);
   return readRows(shLive, LIVE_GPS_HEADERS)
@@ -796,6 +873,7 @@ function doGet(e) {
     sheetName: ss.getName(),
     updatedAt: new Date().toISOString(),
     loggers: loggers,
+    claimEntries: getStandaloneClaimsList(ss),
     liveStaff: getLiveStaffList(ss),
     staffProfiles: getStaffProfilesList(ss),
     workSchedule: workSchedule,
@@ -902,6 +980,76 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
       ok: true,
       action: 'uploadClaimPhotos',
       recordId: body.recordId,
+      beforePhotoDriveId: beforeId,
+      afterPhotoDriveId: afterId,
+    };
+  }
+
+  if (action === 'upsertClaimEntry' && body.entry && body.entry.id) {
+    const c = body.entry;
+    const sh = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
+    const row = [
+      String(c.id || ''),
+      String(c.date || '').slice(0, 10),
+      String(c.wilayah || 'WTGH1'),
+      String(c.dmaId || '').toUpperCase(),
+      String(c.zoneName || ''),
+      String(c.serialNo || ''),
+      String(c.damageText || ''),
+      Array.isArray(c.claimItems) ? c.claimItems.join(',') : String(c.claimItems || ''),
+      String(c.beforePhotoDriveId || ''),
+      String(c.afterPhotoDriveId || ''),
+      String(c.submittedBy || ''),
+      String(c.createdAt || new Date().toISOString()),
+    ];
+    const idx = findRowIndexById(sh, c.id);
+    if (idx > 0) sh.getRange(idx, 1, 1, STANDALONE_CLAIM_HEADERS.length).setValues([row]);
+    else sh.appendRow(row);
+    syncStandaloneClaimToSummarySheet(ss, c);
+    return { ok: true, action: 'upsertClaimEntry', id: c.id };
+  }
+
+  if (action === 'deleteClaimEntry' && body.entryId) {
+    const sh = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
+    const idx = findRowIndexById(sh, body.entryId);
+    if (idx > 0) sh.deleteRow(idx);
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    deleteClaimRowsForRecord(shClaims, body.entryId);
+    return { ok: true, action: 'deleteClaimEntry', entryId: body.entryId };
+  }
+
+  if (action === 'uploadStandaloneClaimPhotos' && body.entryId) {
+    const sh = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
+    const idx = findRowIndexById(sh, body.entryId);
+    let beforeId = '';
+    let afterId = '';
+    const prefix = String(body.dmaId || 'DMA').replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(body.entryId).replace(/[^A-Za-z0-9_-]/g, '');
+    if (body.beforePhotoBase64) {
+      beforeId = saveClaimPhotoToDrive(body.beforePhotoBase64, prefix + '_SEBELUM');
+    }
+    if (body.afterPhotoBase64) {
+      afterId = saveClaimPhotoToDrive(body.afterPhotoBase64, prefix + '_SELEPAS');
+    }
+    if (idx > 0) {
+      if (beforeId) sh.getRange(idx, 9).setValue(beforeId);
+      if (afterId) sh.getRange(idx, 10).setValue(afterId);
+    }
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    const cLast = shClaims.getLastRow();
+    if (cLast >= 2) {
+      const recCol = shClaims.getRange(2, 2, cLast - 1, 1).getValues();
+      const target = String(body.entryId).trim();
+      for (let i = 0; i < recCol.length; i++) {
+        if (String(recCol[i][0] || '').trim() === target) {
+          if (beforeId) shClaims.getRange(i + 2, 12).setValue(driveFileUrl(beforeId));
+          if (afterId) shClaims.getRange(i + 2, 13).setValue(driveFileUrl(afterId));
+        }
+      }
+    }
+    return {
+      ok: true,
+      action: 'uploadStandaloneClaimPhotos',
+      entryId: body.entryId,
       beforePhotoDriveId: beforeId,
       afterPhotoDriveId: afterId,
     };
