@@ -161,13 +161,27 @@ function readRows(sh, headers) {
   if (lastRow < 2) return [];
   const colCount = Math.min(sh.getLastColumn(), headers.length);
   const values = sh.getRange(2, 1, lastRow - 1, colCount).getValues();
+  const tz = sh.getParent().getSpreadsheetTimeZone() || MY_TZ;
   return values
     .filter((row) => String(row[0] || '').trim() !== '')
     .map((row) => {
       const obj = {};
       headers.forEach((h, i) => {
         const val = i < row.length ? row[i] : '';
-        obj[h] = val === null || val === undefined ? '' : String(val);
+        if (val instanceof Date) {
+          if (h === 'Tarikh_MY') {
+            obj[h] = Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+          } else if (h === 'Masa_MY') {
+            obj[h] = Utilities.formatDate(val, tz, 'HH:mm:ss');
+          } else if (h === 'Created_At' || h === 'Kemaskini_Terakhir' || h === 'Timestamp_ISO') {
+            obj[h] = val.toISOString();
+          } else {
+            // Kekalkan waktu tempatan tepat (elak anjakan zon masa pada Tarikh_Pengambilan / Tarikh_Siap_Pembaikan)
+            obj[h] = Utilities.formatDate(val, tz, "yyyy-MM-dd'T'HH:mm");
+          }
+        } else {
+          obj[h] = val === null || val === undefined ? '' : String(val);
+        }
       });
       return obj;
     });

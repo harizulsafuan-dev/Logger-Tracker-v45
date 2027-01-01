@@ -2110,15 +2110,37 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function parseDateTimeMs(val) {
+    if (!val) return NaN;
+    if (val instanceof Date) return val.getTime();
+    const str = String(val).trim();
+    if (!str) return NaN;
+    // Parse YYYY-MM-DDTHH:mm(:ss)? or YYYY-MM-DD HH:mm(:ss)? explicitly in local time (no UTC shift!)
+    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (m) {
+      return new Date(
+        parseInt(m[1], 10),
+        parseInt(m[2], 10) - 1,
+        parseInt(m[3], 10),
+        parseInt(m[4], 10),
+        parseInt(m[5], 10),
+        m[6] ? parseInt(m[6], 10) : 0,
+        0
+      ).getTime();
+    }
+    return new Date(str).getTime();
+  }
+
   function toLocalInputValue(val) {
     if (!val) return '';
     const str = String(val).trim();
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(str)) return str;
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(str)) {
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(str)) {
       return str.replace(' ', 'T').slice(0, 16);
     }
-    const d = new Date(str);
-    if (Number.isNaN(d.getTime())) return '';
+    const ms = parseDateTimeMs(str);
+    if (Number.isNaN(ms)) return '';
+    const d = new Date(ms);
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
@@ -2183,30 +2205,61 @@
     }
     const days = Math.floor(totalHours / 24);
     const remHours = totalHours % 24;
-    return remHours ? `${days} hari ${remHours} jam` : `${days} hari`;
+    const parts = [`${days} hari`];
+    if (remHours) parts.push(`${remHours} jam`);
+    if (remMin) parts.push(`${remMin} minit`);
+    return parts.join(' ');
   }
 
   function calcRepairDuration(rec) {
-    const startStr = rec.retrievalDate;
-    if (!startStr) return { ms: null, label: 'Tiada tarikh pengambilan', shortLabel: '—', done: false };
-    const start = new Date(startStr).getTime();
-    if (Number.isNaN(start)) return { ms: null, label: '—', shortLabel: '—', done: false };
+    // Mula tepat pada tarikh & masa logger diambil (sandaran hanya jika rekod lama tiada retrievalDate)
+    const startStr = rec.retrievalDate || rec.faultDate || rec.createdAt;
+    if (!startStr) return { ms: null, label: 'Tiada tarikh pengambilan', shortLabel: '—', done: false, invalidOrder: false };
+    const start = parseDateTimeMs(startStr);
+    if (Number.isNaN(start)) return { ms: null, label: '—', shortLabel: '—', done: false, invalidOrder: false };
+
     const isDone = rec.status === 'selesai' || rec.status === 'selesai_pantau' || rec.postDataVerified === 'normal';
-    const endStr = isDone ? (rec.repairDate || rec.lastUpdated || new Date().toISOString()) : new Date().toISOString();
-    const end = new Date(endStr).getTime();
-    if (Number.isNaN(end) || end < start) return { ms: 0, label: '—', shortLabel: '—', done: isDone };
+    const hasRepairDate = Boolean(rec.repairDate && String(rec.repairDate).trim());
+
+    // Tamat tepat pada tarikh & masa siap pembaikan (jika diisi); hanya kira masa semasa jika belum siap & belum ada tarikh siap
+    let end;
+    let frozenAtRepair = false;
+    if (hasRepairDate) {
+      end = parseDateTimeMs(rec.repairDate);
+      frozenAtRepair = true;
+    } else if (isDone) {
+      return { ms: null, label: 'Sila isi tarikh siap pembaikan', shortLabel: '—', done: true, invalidOrder: false };
+    } else {
+      end = Date.now();
+    }
+
+    if (Number.isNaN(end)) return { ms: null, label: '—', shortLabel: '—', done: isDone, invalidOrder: false };
+    if (end < start) {
+      return {
+        ms: null,
+        label: '⚠️ Tarikh siap lebih awal daripada tarikh diambil',
+        shortLabel: '⚠️ Semak tarikh',
+        done: isDone || frozenAtRepair,
+        invalidOrder: true,
+      };
+    }
+
     const ms = end - start;
     const text = formatDurationMs(ms);
+    const completed = isDone || frozenAtRepair;
     return {
       ms,
-      done: isDone,
-      label: isDone ? text : `${text} (sedang berjalan)`,
+      done: completed,
+      invalidOrder: false,
+      label: completed ? text : `${text} (sedang berjalan)`,
       shortLabel: text,
     };
   }
 
   function getLatestCompletedRepair(logger) {
-    const completed = (logger.records || []).filter((r) => r.status === 'selesai' || r.postDataVerified === 'normal');
+    const completed = (logger.records || []).filter((r) =>
+      r.status === 'selesai' || r.status === 'selesai_pantau' || r.postDataVerified === 'normal'
+    );
     if (!completed.length) return null;
     completed.sort((a, b) => String(b.repairDate || b.createdAt).localeCompare(String(a.repairDate || a.createdAt)));
     return completed[0];
@@ -2521,8 +2574,8 @@
     const needsRetrieval = allFaults.filter((x) => x.rec.status !== 'selesai' && x.rec.retrieved === 'belum').length;
     const needsRepair = allFaults.filter((x) => x.rec.status !== 'selesai' && x.rec.retrieved !== 'belum').length;
 
-    const completedList = allFaults.filter((x) => x.rec.status === 'selesai');
-    const validDurs = completedList.map((x) => calcRepairDuration(x.rec).ms).filter((m) => Number.isFinite(m) && m > 0);
+    const completedList = allFaults.filter((x) => x.rec.status === 'selesai' || x.rec.status === 'selesai_pantau');
+    const validDurs = completedList.map((x) => calcRepairDuration(x.rec).ms).filter((m) => Number.isFinite(m) && m >= 0);
     const avgMs = validDurs.length ? validDurs.reduce((a, b) => a + b, 0) / validDurs.length : null;
     const avgSub = avgMs ? `Purata: ${formatDurationMs(avgMs)}` : `${completedList.length} siap dibaik pulih`;
 
@@ -4219,13 +4272,24 @@
     const isDoneStatus = statusVal === 'selesai' || statusVal === 'selesai_pantau' || verifiedVal === 'normal';
     const retrievalDateVal = document.getElementById('fRetrievalDate').value
       || (existingRecordForStatus && toLocalInputValue(existingRecordForStatus.retrievalDate))
-      || '';
+      || nowLocalInput();
     const faultDateVal = document.getElementById('fFaultDate').value
       || (existingRecordForStatus && toLocalInputValue(existingRecordForStatus.faultDate))
       || retrievalDateVal
       || nowLocalInput();
     const repairDateVal = document.getElementById('fRepairDate').value
       || (isDoneStatus ? ((existingRecordForStatus && toLocalInputValue(existingRecordForStatus.repairDate)) || nowLocalInput()) : '');
+
+    if (repairDateVal && retrievalDateVal) {
+      const startMs = parseDateTimeMs(retrievalDateVal);
+      const endMs = parseDateTimeMs(repairDateVal);
+      if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs < startMs) {
+        showToast('Tarikh & masa siap pembaikan tidak boleh lebih awal daripada tarikh & masa logger diambil.', 'error');
+        setFaultModalTab(1);
+        document.getElementById('fRepairDate')?.focus();
+        return;
+      }
+    }
 
     const recordData = {
       id: document.getElementById('fRecordId').value || `REC-${Date.now()}`,
@@ -5008,13 +5072,13 @@
       document.getElementById(id).addEventListener('input', updateRepairDurationPreview);
     });
     document.getElementById('fRecordStatus').addEventListener('change', (e) => {
-      if ((e.target.value === 'selesai' || e.target.value === 'selesai_pantau') && !document.getElementById('fRepairDate').value) {
+      if ((e.target.value === 'selesai' || e.target.value === 'selesai_pantau' || e.target.value === 'pantau') && !document.getElementById('fRepairDate').value) {
         document.getElementById('fRepairDate').value = nowLocalInput();
       }
       updateRepairDurationPreview();
     });
     document.getElementById('fPostVerified').addEventListener('change', (e) => {
-      if (e.target.value === 'normal' && !document.getElementById('fRepairDate').value) {
+      if ((e.target.value === 'normal' || e.target.value === 'pantau') && !document.getElementById('fRepairDate').value) {
         document.getElementById('fRepairDate').value = nowLocalInput();
       }
       if (e.target.value === 'pantau') {
