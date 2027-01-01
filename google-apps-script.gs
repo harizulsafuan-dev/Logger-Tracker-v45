@@ -261,6 +261,24 @@ function getMyTimeInfo(dateObj) {
   };
 }
 
+function getSavedAdminPin(ss) {
+  const sh = ensureSheet(ss, SHEET_GPS_SETTINGS, GPS_SETTINGS_HEADERS);
+  const rows = readRows(sh, GPS_SETTINGS_HEADERS);
+  const found = rows.find((r) => r.Kunci === 'adminPin');
+  return found && found.Nilai ? String(found.Nilai).trim() : '';
+}
+
+function saveAdminPinSetting(ss, pinVal) {
+  const clean = String(pinVal || '').trim();
+  if (clean.length < 4) return '';
+  const sh = ensureSheet(ss, SHEET_GPS_SETTINGS, GPS_SETTINGS_HEADERS);
+  const idx = findRowIndexById(sh, 'adminPin');
+  const row = ['adminPin', clean, new Date().toISOString()];
+  if (idx > 0) sh.getRange(idx, 1, 1, GPS_SETTINGS_HEADERS.length).setValues([row]);
+  else sh.appendRow(row);
+  return clean;
+}
+
 function getHolidayList(ss) {
   const sh = ensureSheet(ss, SHEET_GPS_SETTINGS, GPS_SETTINGS_HEADERS);
   const rows = readRows(sh, GPS_SETTINGS_HEADERS);
@@ -876,6 +894,7 @@ function doGet(e) {
     claimEntries: getStandaloneClaimsList(ss),
     liveStaff: getLiveStaffList(ss),
     staffProfiles: getStaffProfilesList(ss),
+    adminPin: getSavedAdminPin(ss),
     workSchedule: workSchedule,
   });
 }
@@ -1157,6 +1176,11 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
   if (action === 'saveGpsSettings') {
     const saved = saveHolidayList(ss, body.holidays || []);
     return { ok: true, action: 'saveGpsSettings', holidays: saved };
+  }
+
+  if (action === 'saveAdminPin' && body.adminPin) {
+    const savedPin = saveAdminPinSetting(ss, body.adminPin);
+    return { ok: Boolean(savedPin), action: 'saveAdminPin' };
   }
 
   if (action === 'cleanupGpsNow') {

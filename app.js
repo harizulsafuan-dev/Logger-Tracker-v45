@@ -13,6 +13,7 @@
   const HARIZUL_POLL_MS = 30 * 1000;
   const ADMIN_SESSION_KEY = 'loggertrack_my_admin_session_v1';
   const ADMIN_PIN_KEY = 'loggertrack_my_admin_pin_v1';
+  const ADMIN_VERIFIED_KEY = 'loggertrack_my_admin_verified_v1';
   const DEFAULT_ADMIN_PIN = '1234';
 
   const GPS_WORK_START_MIN = 8 * 60 + 30;  // 08:30 pagi MYT
@@ -925,22 +926,23 @@
   }
 
   function populateSavedProfileControls() {
+    const publicProfiles = savedProfiles.filter((p) => p && p.name && !isAdminProfileName(p.name));
     const sel = document.getElementById('tpSavedProfileSelect');
     if (sel) {
       const curNameKey = String(document.getElementById('tpName')?.value || gpsProfile.name || '').trim().toUpperCase();
-      sel.innerHTML = '<option value="">— Daftar nama baharu —</option>' + savedProfiles.map((p) => {
+      sel.innerHTML = '<option value="">— Daftar nama baharu —</option>' + publicProfiles.map((p) => {
         const key = p.name.toUpperCase();
         const label = `${p.name}${p.staffCode ? ` (${p.staffCode})` : ''}${p.zone ? ` · ${p.zone}` : ''}`;
         return `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`;
       }).join('');
-      if (curNameKey && savedProfiles.some((p) => p.name.toUpperCase() === curNameKey)) {
+      if (curNameKey && publicProfiles.some((p) => p.name.toUpperCase() === curNameKey)) {
         sel.value = curNameKey;
       }
     }
 
     const dl = document.getElementById('tpNameSuggestions');
     if (dl) {
-      dl.innerHTML = savedProfiles.map((p) => `<option value="${escapeHtml(p.name)}"></option>`).join('');
+      dl.innerHTML = publicProfiles.map((p) => `<option value="${escapeHtml(p.name)}"></option>`).join('');
     }
 
     const repEl = document.getElementById('fReportedBy');
@@ -977,9 +979,57 @@
     }
   }
 
-  function isAdminProfile() {
-    const nm = String(gpsProfile?.name || '').trim().toUpperCase();
+  function isAdminProfileName(rawName) {
+    const nm = String(rawName || '').trim().toUpperCase();
     return nm === 'HARIZUL' || nm === 'SYAZWAN' || /\bHARIZUL\b/.test(nm) || /\bSYAZWAN\b/.test(nm);
+  }
+
+  function getAdminCanonicalKey(rawName) {
+    const nm = String(rawName || '').trim().toUpperCase();
+    if (/\bHARIZUL\b/.test(nm)) return 'HARIZUL';
+    if (/\bSYAZWAN\b/.test(nm)) return 'SYAZWAN';
+    return '';
+  }
+
+  function isAdminDeviceVerified(rawName) {
+    const canon = getAdminCanonicalKey(rawName);
+    if (!canon) return false;
+    try {
+      const raw = localStorage.getItem(ADMIN_VERIFIED_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.verified === true && parsed.adminKey === canon);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setAdminDeviceVerified(rawName) {
+    const canon = getAdminCanonicalKey(rawName);
+    if (!canon) return;
+    try {
+      localStorage.setItem(ADMIN_VERIFIED_KEY, JSON.stringify({ verified: true, adminKey: canon, at: new Date().toISOString() }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function clearAdminDeviceVerified() {
+    try {
+      localStorage.removeItem(ADMIN_VERIFIED_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function updateTechProfileAdminPinVisibility() {
+    const box = document.getElementById('tpAdminPinBox');
+    const pinInput = document.getElementById('tpAdminPinInput');
+    const nameVal = document.getElementById('tpName')?.value.trim() || '';
+    if (!box) return;
+    const needsPin = isAdminProfileName(nameVal) && !isAdminDeviceVerified(nameVal);
+    box.hidden = !needsPin;
+    if (!needsPin && pinInput) pinInput.value = '';
+  }
+
+  function isAdminProfile() {
+    return isAdminProfileName(gpsProfile?.name) && isAdminDeviceVerified(gpsProfile?.name);
   }
 
   function saveGpsProfile() {
@@ -998,7 +1048,7 @@
 
   function isHarizulProfile() {
     const nm = String(gpsProfile?.name || '').trim().toUpperCase();
-    return nm === 'HARIZUL' || /\bHARIZUL\b/.test(nm);
+    return (nm === 'HARIZUL' || /\bHARIZUL\b/.test(nm)) && isAdminDeviceVerified(nm);
   }
 
   function loadHarizulSeenIds() {
@@ -1255,12 +1305,17 @@
     if (zoneEl) zoneEl.value = presetParams.zon || gpsProfile.zone || 'WTGH1';
     if (gpsEl) gpsEl.checked = gpsProfile.profileCompleted ? Boolean(gpsProfile.autoStart) : true;
     if (selEl) {
-      const match = savedProfiles.find((p) => p.name.toUpperCase() === targetName.trim().toUpperCase());
+      const match = savedProfiles.find((p) => !isAdminProfileName(p.name) && p.name.toUpperCase() === targetName.trim().toUpperCase());
       selEl.value = match ? match.name.toUpperCase() : '';
     }
+    const pinEl = document.getElementById('tpAdminPinInput');
+    if (pinEl) pinEl.value = '';
+    updateTechProfileAdminPinVisibility();
     showModal('techProfileModal');
     if (!gpsProfile.name) {
-      setTimeout(() => (savedProfiles.length > 0 ? selEl?.focus() : nameEl?.focus()), 60);
+      setTimeout(() => (savedProfiles.some((p) => !isAdminProfileName(p.name)) ? selEl?.focus() : nameEl?.focus()), 60);
+    } else if (isAdminProfileName(targetName) && !isAdminDeviceVerified(targetName)) {
+      setTimeout(() => pinEl?.focus(), 60);
     }
   }
 
@@ -1275,6 +1330,26 @@
       showToast('Wajib pilih profil sedia ada atau masukkan Nama Penuh Juruteknik.', 'error');
       document.getElementById('tpName')?.focus();
       return;
+    }
+
+    if (isAdminProfileName(name)) {
+      if (!isAdminDeviceVerified(name)) {
+        const enteredPin = (document.getElementById('tpAdminPinInput')?.value || '').trim();
+        if (!enteredPin) {
+          updateTechProfileAdminPinVisibility();
+          showToast('Profil HARIZUL / SYAZWAN dilindungi PIN Admin. Sila masukkan PIN pengesahan.', 'error');
+          document.getElementById('tpAdminPinInput')?.focus();
+          return;
+        }
+        if (enteredPin !== getAdminPin()) {
+          showToast('PIN Pengesahan Admin tidak sah! Juruteknik tidak dibenarkan menggunakan profil Admin.', 'error');
+          document.getElementById('tpAdminPinInput')?.select();
+          return;
+        }
+        setAdminDeviceVerified(name);
+      }
+    } else {
+      clearAdminDeviceVerified();
     }
 
     const existingMatch = savedProfiles.find((p) => p.name.toUpperCase() === name.toUpperCase());
@@ -1421,6 +1496,11 @@
       }
       if (data.workSchedule && Array.isArray(data.workSchedule.holidays)) {
         saveGpsHolidaysLocal(data.workSchedule.holidays);
+      }
+      if (data.adminPin && String(data.adminPin).trim().length >= 4) {
+        try {
+          localStorage.setItem(ADMIN_PIN_KEY, String(data.adminPin).trim());
+        } catch (e) { /* ignore */ }
       }
 
       const hasRemoteClaims = Array.isArray(data.claimEntries) && data.claimEntries.length > 0;
@@ -6631,8 +6711,12 @@
       renderAll();
       showToast('Kembali ke Mod Juruteknik (Non-Admin).', 'success');
     });
-    document.getElementById('adminChangePinForm')?.addEventListener('submit', (e) => {
+    document.getElementById('adminChangePinForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!isAdminMode) {
+        showToast('Hanya Admin disahkan boleh menukar PIN.', 'error');
+        return;
+      }
       const newPin = (document.getElementById('adminNewPinInput')?.value || '').trim();
       const confirmPin = (document.getElementById('adminConfirmPinInput')?.value || '').trim();
       if (newPin.length < 4) {
@@ -6649,8 +6733,11 @@
         showToast('Gagal menyimpan PIN baharu.', 'error');
         return;
       }
+      if (sheetConfig.url) {
+        sheetPost({ action: 'saveAdminPin', adminPin: newPin }, true, true).catch(() => {});
+      }
       e.target.reset();
-      showToast('PIN Admin berjaya dikemaskini!', 'success');
+      showToast('✓ PIN Pengesahan Admin berjaya dikemaskini!', 'success');
     });
 
     // Demo Banner & Reset
@@ -6916,6 +7003,7 @@
     document.getElementById('btnTechProfileSidebar')?.addEventListener('click', () => openTechProfileModal());
     document.getElementById('btnTechProfileTop')?.addEventListener('click', () => openTechProfileModal());
     document.getElementById('techProfileForm')?.addEventListener('submit', handleTechProfileSubmit);
+    document.getElementById('tpName')?.addEventListener('input', updateTechProfileAdminPinVisibility);
     document.getElementById('tpSavedProfileSelect')?.addEventListener('change', (e) => {
       const key = e.target.value;
       const nameEl = document.getElementById('tpName');
@@ -6924,6 +7012,7 @@
       if (!key) {
         if (nameEl) { nameEl.value = ''; nameEl.focus(); }
         if (codeEl) codeEl.value = '';
+        updateTechProfileAdminPinVisibility();
         return;
       }
       const found = savedProfiles.find((p) => p.name.toUpperCase() === key);
@@ -6932,6 +7021,7 @@
         if (codeEl) codeEl.value = found.staffCode || '';
         if (zoneEl && found.zone) zoneEl.value = found.zone;
       }
+      updateTechProfileAdminPinVisibility();
     });
     document.getElementById('btnTechProfileLater')?.addEventListener('click', () => {
       hideModal('techProfileModal');
