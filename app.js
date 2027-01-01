@@ -3023,11 +3023,12 @@
     badge.textContent = activeFaultCount;
     badge.classList.toggle('zero', activeFaultCount === 0);
 
-    const totalClaimItems = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' }).length;
+    const pendingClaimCount = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' })
+      .filter((e) => !isClaimConfirmedInCloud(e)).length;
     const claimBadge = document.getElementById('navClaimBadge');
     if (claimBadge) {
-      claimBadge.textContent = totalClaimItems;
-      claimBadge.classList.toggle('zero', totalClaimItems === 0);
+      claimBadge.textContent = pendingClaimCount;
+      claimBadge.classList.toggle('zero', pendingClaimCount === 0);
     }
 
     if (currentView === 'dashboard') renderDashboard();
@@ -4140,6 +4141,119 @@
     });
   }
 
+  function isClaimConfirmedInCloud(ent) {
+    if (!ent) return false;
+    if (ent.source === 'standalone') {
+      const ce = ent.claimEntry;
+      if (!ce || ce._localOnly || ce._uploadingPhotos || ce._photoSyncFailed) return false;
+      const needsBefore = Boolean(ent.beforePhotoLocal) && !ent.beforePhotoDriveId;
+      const needsAfter = Boolean(ent.afterPhotoLocal) && !ent.afterPhotoDriveId;
+      if (needsBefore || needsAfter) return false;
+      return true;
+    }
+    // Rekod dari pembaikan: disahkan jika tiada gambar tempatan yang masih belum ada ID Drive
+    const needsBefore = Boolean(ent.beforePhotoLocal) && !ent.beforePhotoDriveId;
+    const needsAfter = Boolean(ent.afterPhotoLocal) && !ent.afterPhotoDriveId;
+    return !needsBefore && !needsAfter;
+  }
+
+  function syncStandaloneClaimEntryToCloud(entryId, showFeedback = false) {
+    const target = (state.claimEntries || []).find((c) => c.id === entryId);
+    if (!target) return;
+    if (!sheetConfig.url) {
+      if (showFeedback) showToast('Sambungan Google Sheets belum aktif.', 'error');
+      return;
+    }
+    const savedBefore = target.beforePhoto || photoVaultCache.get(`claim:${entryId}:before`) || '';
+    const savedAfter = target.afterPhoto || photoVaultCache.get(`claim:${entryId}:after`) || '';
+    const hasPhotosToUpload = (Boolean(savedBefore) && !target.beforePhotoDriveId) || (Boolean(savedAfter) && !target.afterPhotoDriveId);
+
+    target._uploadingPhotos = hasPhotosToUpload;
+    target._photoSyncFailed = false;
+    saveState();
+    if (currentView === 'claims') renderClaimsView();
+
+    const cleanEntry = { ...target, beforePhoto: '', afterPhoto: '' };
+    delete cleanEntry._localOnly;
+    delete cleanEntry._uploadingPhotos;
+    delete cleanEntry._photoSyncFailed;
+
+    autoPushSheet({ action: 'upsertClaimEntry', entry: cleanEntry }, { confirmToast: false }).then((pushed) => {
+      const liveEnt = (state.claimEntries || []).find((c) => c.id === entryId);
+      if (!liveEnt) return;
+      if (pushed !== true) {
+        liveEnt._uploadingPhotos = false;
+        liveEnt._photoSyncFailed = true;
+        saveState();
+        renderAll();
+        if (showFeedback) showToast('Gagal sahkan ke Google Sheets. Sila pastikan talian internet aktif.', 'error');
+        return;
+      }
+      liveEnt._localOnly = false;
+      if (!hasPhotosToUpload) {
+        liveEnt._uploadingPhotos = false;
+        liveEnt._photoSyncFailed = false;
+        saveState();
+        renderAll();
+        showToast('✓ Rekod tuntutan disahkan tersimpan di Google Sheets — sedia untuk Muat Turun Excel!', 'success');
+        return;
+      }
+      if (navigator.onLine === false) {
+        liveEnt._uploadingPhotos = false;
+        liveEnt._photoSyncFailed = true;
+        saveState();
+        renderAll();
+        return;
+      }
+      fetch(sheetConfig.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'uploadStandaloneClaimPhotos',
+          token: sheetConfig.token || '',
+          entryId: entryId,
+          dmaId: liveEnt.dmaId,
+          beforePhotoBase64: (!liveEnt.beforePhotoDriveId && savedBefore) ? savedBefore : '',
+          afterPhotoBase64: (!liveEnt.afterPhotoDriveId && savedAfter) ? savedAfter : '',
+        }),
+      })
+        .then((r) => r.json())
+        .then((resp) => {
+          const cur = (state.claimEntries || []).find((c) => c.id === entryId);
+          if (!cur) return;
+          cur._uploadingPhotos = false;
+          if (resp && resp.ok) {
+            if (resp.beforePhotoDriveId) cur.beforePhotoDriveId = resp.beforePhotoDriveId;
+            if (resp.afterPhotoDriveId) cur.afterPhotoDriveId = resp.afterPhotoDriveId;
+            const beforeOk = !savedBefore || Boolean(cur.beforePhotoDriveId);
+            const afterOk = !savedAfter || Boolean(cur.afterPhotoDriveId);
+            cur._photoSyncFailed = !(beforeOk && afterOk);
+            saveState();
+            renderAll();
+            if (!cur._photoSyncFailed) {
+              showToast('✓ Rekod & gambar disahkan tersimpan di Google Sheets! Klik Muat Turun bila-bila masa untuk Excel.', 'success');
+            } else if (showFeedback) {
+              showToast('Gambar belum dapat disimpan ke Drive. Sila pastikan Apps Script telah dikemaskini & dibenarkan akses Drive.', 'error');
+            }
+          } else {
+            cur._photoSyncFailed = true;
+            saveState();
+            renderAll();
+            if (showFeedback) showToast(`Gagal muat naik gambar: ${resp?.error || 'Sila cuba semula.'}`, 'error');
+          }
+        })
+        .catch(() => {
+          const cur = (state.claimEntries || []).find((c) => c.id === entryId);
+          if (!cur) return;
+          cur._uploadingPhotos = false;
+          cur._photoSyncFailed = true;
+          saveState();
+          renderAll();
+          if (showFeedback) showToast('Gagal muat naik gambar kerana masalah talian.', 'error');
+        });
+    });
+  }
+
   function renderClaimsView() {
     const allEntries = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' });
     const monthKeys = [...new Set(allEntries.map((e) => getDateMonthKey(e.dateRaw)))]
@@ -4165,31 +4279,60 @@
       monthKey: claimViewMonthFilterVal,
       wilayahFilter: claimViewWilayahFilterVal,
     });
+    const confirmedEntries = scoped.filter((e) => isClaimConfirmedInCloud(e));
+    const pendingEntries = scoped.filter((e) => !isClaimConfirmedInCloud(e));
 
     // Status kesediaan hantar bulanan kepada Unit Kontrak (TIADA harga RM dipaparkan di sini)
-    const missingBefore = scoped.filter((e) => !e.beforePhotoLocal && !e.beforePhotoDriveId).length;
-    const missingAfter = scoped.filter((e) => !e.afterPhotoLocal && !e.afterPhotoDriveId).length;
     const activeTabs = new Set(scoped.map((e) => e.bqId)).size;
     const strip = document.getElementById('claimReadinessStrip');
     if (strip) {
       const scopeTxt = claimViewMonthFilterVal === 'all' ? 'Semua Bulan' : formatMonthKey(claimViewMonthFilterVal);
-      const photoStatus = (missingBefore === 0 && missingAfter === 0 && scoped.length > 0)
-        ? '<span class="badge badge-normal">✓ Semua gambar Sebelum &amp; Selepas lengkap — sedia hantar ke Unit Kontrak</span>'
-        : (scoped.length === 0
-          ? '<span class="badge badge-diambil">Belum ada rekod tuntutan bagi tempoh ini</span>'
-          : `<span class="badge badge-diambil">⚠️ Semak sebelum hantar: ${missingBefore} tiada foto Sebelum · ${missingAfter} tiada foto Selepas</span>`);
+      const statusBadgeHtml = scoped.length === 0
+        ? '<span class="badge badge-diambil">Belum ada rekod tuntutan bagi tempoh ini</span>'
+        : (pendingEntries.length === 0
+          ? `<span class="badge badge-normal">✓ ${confirmedEntries.length} item disahkan di Google Sheets — sedia Muat Turun Excel (.xlsx)</span>`
+          : `<span class="badge badge-diambil">⏳ ${pendingEntries.length} item menunggu pengesahan gambar ke Google Sheets · ${confirmedEntries.length} telah disahkan</span>`);
       strip.innerHTML = `
         <div><strong>Skop:</strong> ${escapeHtml(scopeTxt)} · <strong>${scoped.length} item</strong> merentasi <strong>${activeTabs}/12 tab BQ</strong></div>
-        <div>${photoStatus}</div>
+        <div>${statusBadgeHtml}</div>
       `;
     }
 
-    // Tab Filter Pills (12 Tab BQ)
+    // Rekod yang telah disahkan tersimpan di Google Sheets TIDAK dipaparkan lagi — hanya tunjuk rekod menunggu pengesahan (jika ada)
+    const filterToolbar = document.getElementById('claimFilterToolbar');
+    const listWrap = document.getElementById('claimsListWrap');
+    if (!listWrap) return;
+
+    if (pendingEntries.length === 0) {
+      if (filterToolbar) filterToolbar.hidden = true;
+      if (confirmedEntries.length > 0) {
+        const scopeTxt = claimViewMonthFilterVal === 'all' ? 'Semua Bulan' : formatMonthKey(claimViewMonthFilterVal);
+        listWrap.innerHTML = `
+          <div class="card empty-state" style="grid-column:1 / -1;border-color:#86efac;background:#f0fdf4;">
+            <strong style="color:#065f46;">✓ ${confirmedEntries.length} Rekod Tuntutan (${escapeHtml(scopeTxt)}) Disahkan Tersimpan di Google Sheets</strong>
+            <p style="margin:6px 0 0;color:#047857;">Semua rekod &amp; gambar yang telah disahkan tidak dipaparkan lagi di sini. Klik butang <strong>Auto-Fill &amp; Muat Turun Fail Claim (.xlsx)</strong> atau <strong>Auto-Fill Terus ke Fail Excel Sedia Ada (.xlsx)</strong> di atas bila-bila masa untuk jana fail Excel bulanan kepada Unit Kontrak.</p>
+          </div>
+        `;
+      } else {
+        listWrap.innerHTML = `
+          <div class="card empty-state" style="grid-column:1 / -1;">
+            <strong>Tiada rekod tuntutan bagi tempoh ini</strong>
+            <p style="margin:6px 0 12px;">Klik butang <strong>+ Isi Borang Tuntutan</strong> untuk masukkan tarikh, zon, SN, komponen BQ &amp; gambar Sebelum/Selepas. Selepas disahkan tersimpan di Google Sheets, anda hanya perlu klik <strong>Muat Turun</strong> hujung bulan.</p>
+            <button class="btn btn-primary btn-sm" id="btnEmptyNewClaim" type="button">+ Isi Borang Tuntutan</button>
+          </div>
+        `;
+        document.getElementById('btnEmptyNewClaim')?.addEventListener('click', () => openClaimModal());
+      }
+      return;
+    }
+
+    // Ada rekod yang masih belum disahkan tersimpan ke Google Sheets — paparkan sementara dengan butang Cuba Semula
+    if (filterToolbar) filterToolbar.hidden = false;
     const countsByTab = new Map(BQ_CLAIM_ITEMS.map((item) => [item.id, 0]));
-    scoped.forEach((e) => countsByTab.set(e.bqId, (countsByTab.get(e.bqId) || 0) + 1));
+    pendingEntries.forEach((e) => countsByTab.set(e.bqId, (countsByTab.get(e.bqId) || 0) + 1));
     const pillsWrap = document.getElementById('claimTabFilterPills');
     if (pillsWrap) {
-      const pills = [`<button class="pill${claimTabFilterVal === 'all' ? ' active' : ''}" data-claim-tab-filter="all" type="button">Semua (${scoped.length})</button>`];
+      const pills = [`<button class="pill${claimTabFilterVal === 'all' ? ' active' : ''}" data-claim-tab-filter="all" type="button">Menunggu Pengesahan (${pendingEntries.length})</button>`];
       BQ_CLAIM_ITEMS.forEach((item) => {
         const cnt = countsByTab.get(item.id) || 0;
         if (cnt > 0 || claimTabFilterVal === item.id) {
@@ -4200,25 +4343,11 @@
     }
 
     const q = (document.getElementById('claimSearchInput')?.value || '').trim().toLowerCase();
-    const visible = scoped.filter((e) => {
+    const visible = pendingEntries.filter((e) => {
       if (claimTabFilterVal !== 'all' && e.bqId !== claimTabFilterVal) return false;
       if (!q) return true;
       return `${e.dmaCode} ${e.zoneText} ${e.sn} ${e.bq.sheetName} ${e.bq.bqCode} ${e.damageText} ${e.wilayah}`.toLowerCase().includes(q);
     });
-
-    const listWrap = document.getElementById('claimsListWrap');
-    if (!listWrap) return;
-    if (visible.length === 0) {
-      listWrap.innerHTML = `
-        <div class="card empty-state" style="grid-column:1 / -1;">
-          <strong>Tiada rekod tuntutan ditemui</strong>
-          <p style="margin:6px 0 12px;">Klik butang <strong>+ Isi Borang Tuntutan</strong> untuk masukkan tarikh, zon, SN, komponen BQ &amp; gambar Sebelum/Selepas — kemudian klik <strong>Auto-Fill</strong> untuk terus masukkan ke dalam fail Excel.</p>
-          <button class="btn btn-primary btn-sm" id="btnEmptyNewClaim" type="button">+ Isi Borang Tuntutan Pertama</button>
-        </div>
-      `;
-      document.getElementById('btnEmptyNewClaim')?.addEventListener('click', () => openClaimModal());
-      return;
-    }
 
     listWrap.innerHTML = visible.map((ent) => {
       const dStr = ent.dateObj
@@ -4226,22 +4355,28 @@
         : '—';
       const beforeHtml = ent.beforePhotoLocal
         ? `<img src="${ent.beforePhotoLocal}" alt="Foto Sebelum" data-open-lightbox="${escapeHtml(ent.beforePhotoLocal)}" data-lightbox-cap="SEBELUM — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
-        : `<div class="claim-photo-empty">${ent.beforePhotoDriveId ? '⏳ Memuatkan foto dari Drive...' : 'Tiada gambar'}</div>`;
+        : `<div class="claim-photo-empty">${ent.beforePhotoDriveId ? '✓ Di Drive' : 'Tiada gambar'}</div>`;
       const afterHtml = ent.afterPhotoLocal
         ? `<img src="${ent.afterPhotoLocal}" alt="Foto Selepas" data-open-lightbox="${escapeHtml(ent.afterPhotoLocal)}" data-lightbox-cap="SELEPAS — ${escapeHtml(ent.zoneText)} (${escapeHtml(ent.bq.sheetName)})" />`
-        : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '⏳ Memuatkan foto dari Drive...' : 'Tiada gambar'}</div>`;
-      if (!ent.beforePhotoLocal && ent.beforePhotoDriveId) hydrateDrivePhotoForEntry(ent, 'before');
-      if (!ent.afterPhotoLocal && ent.afterPhotoDriveId) hydrateDrivePhotoForEntry(ent, 'after');
+        : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '✓ Di Drive' : 'Tiada gambar'}</div>`;
 
+      const isUploading = Boolean(ent.claimEntry?._uploadingPhotos);
+      const syncLabel = isUploading
+        ? '⏳ Sedang mengesahkan gambar ke Google Sheets...'
+        : '⚠️ Belum disahkan di Google Sheets / Drive';
+
+      const retryBtn = (ent.source === 'standalone' && !isUploading)
+        ? `<button class="btn btn-xs btn-primary" data-retry-claim-sync="${escapeHtml(ent.entryId)}" type="button">↻ Sahkan ke Sheets</button>`
+        : '';
       const editBtn = ent.source === 'standalone'
         ? `<button class="btn btn-xs btn-secondary" data-edit-claim="${escapeHtml(ent.entryId)}" type="button">Edit / Foto</button>`
-        : `<button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.entryId)}" data-logger-id="${escapeHtml(ent.loggerId)}" data-open-tab="1" type="button">Edit Rekod Pembaikan</button>`;
+        : `<button class="btn btn-xs btn-secondary" data-edit-fault="${escapeHtml(ent.entryId)}" data-logger-id="${escapeHtml(ent.loggerId)}" data-open-tab="1" type="button">Edit</button>`;
       const delBtn = ent.source === 'standalone'
         ? `<button class="btn btn-xs btn-ghost text-danger" data-delete-claim="${escapeHtml(ent.entryId)}" type="button">Padam</button>`
         : '';
 
       return `
-        <div class="claim-entry-card">
+        <div class="claim-entry-card" style="border-left-color:#d97706;">
           <div class="claim-entry-head">
             <div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -4250,7 +4385,7 @@
               </div>
               <div style="font-weight:800;font-size:14.5px;margin-top:5px;">${escapeHtml(ent.zoneText)}</div>
             </div>
-            <span class="badge badge-normal">${escapeHtml(dStr)}</span>
+            <span class="badge badge-diambil">${escapeHtml(dStr)}</span>
           </div>
 
           <div class="claim-entry-meta">
@@ -4273,8 +4408,8 @@
           </div>
 
           <div class="claim-entry-actions">
-            <span style="font-size:11.5px;color:var(--text-subtle);">${ent.source === 'standalone' ? 'Borang Tuntutan' : 'Dari Rekod Pembaikan'}${ent.submittedBy ? ` · ${escapeHtml(ent.submittedBy)}` : ''}</span>
-            <div class="btn-row">${editBtn}${delBtn}</div>
+            <span style="font-size:11.5px;color:#b45309;font-weight:600;">${syncLabel}</span>
+            <div class="btn-row">${retryBtn}${editBtn}${delBtn}</div>
           </div>
         </div>
       `;
@@ -4414,55 +4549,15 @@
     }
 
     saveState();
-
-    const cleanEntry = { ...entry, beforePhoto: '', afterPhoto: '' };
-    delete cleanEntry._localOnly;
-    const savedId = entry.id;
-    const savedBefore = entry.beforePhoto;
-    const savedAfter = entry.afterPhoto;
-    const savedDma = entry.dmaId;
-    autoPushSheet({ action: 'upsertClaimEntry', entry: cleanEntry }, { confirmToast: false }).then((pushed) => {
-      if (pushed === true) {
-        const liveEnt = (state.claimEntries || []).find((c) => c.id === savedId);
-        if (liveEnt) liveEnt._localOnly = false;
-        saveState();
-        if ((savedBefore || savedAfter) && sheetConfig.url && navigator.onLine !== false) {
-          fetch(sheetConfig.url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'uploadStandaloneClaimPhotos',
-              token: sheetConfig.token || '',
-              entryId: savedId,
-              dmaId: savedDma,
-              beforePhotoBase64: savedBefore || '',
-              afterPhotoBase64: savedAfter || '',
-            }),
-          })
-            .then((r) => r.json())
-            .then((resp) => {
-              if (resp && resp.ok && (resp.beforePhotoDriveId || resp.afterPhotoDriveId)) {
-                const target = (state.claimEntries || []).find((c) => c.id === savedId);
-                if (target) {
-                  if (resp.beforePhotoDriveId) target.beforePhotoDriveId = resp.beforePhotoDriveId;
-                  if (resp.afterPhotoDriveId) target.afterPhotoDriveId = resp.afterPhotoDriveId;
-                  saveState();
-                }
-              }
-            })
-            .catch(() => {});
-        }
-      }
-    });
-
     hideModal('claimModal');
     renderAll();
     showToast(
       existingIdx >= 0
-        ? '✓ Rekod tuntutan berjaya dikemaskini!'
-        : `✓ Rekod tuntutan ${dmaId} disimpan — sedia auto-fill ke fail Excel Claim!`,
-      'success'
+        ? '⏳ Mengemas kini & mengesahkan rekod ke Google Sheets...'
+        : `⏳ Menghantar rekod ${dmaId} & gambar ke Google Sheets untuk pengesahan...`,
+      'info'
     );
+    syncStandaloneClaimEntryToCloud(entry.id, true);
   }
 
   function deleteStandaloneClaim(entryId) {
@@ -7340,6 +7435,12 @@
       if (claimTabPill) {
         claimTabFilterVal = claimTabPill.dataset.claimTabFilter || 'all';
         renderClaimsView();
+        return;
+      }
+
+      const retryClaimBtn = e.target.closest('[data-retry-claim-sync]');
+      if (retryClaimBtn) {
+        syncStandaloneClaimEntryToCloud(retryClaimBtn.dataset.retryClaimSync, true);
         return;
       }
 

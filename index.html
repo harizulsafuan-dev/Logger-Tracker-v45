@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=46x" />
+  <link rel="stylesheet" href="styles.css?v=46y" />
 </head>
 <body>
   <div class="app-shell">
@@ -330,7 +330,7 @@
             <div class="card-header">
               <div>
                 <h2 class="card-title">📋 Borang Tuntutan Claim Bulanan (Auto-Fill Excel)</h2>
-                <p class="card-desc">Isi rekod penukaran komponen &amp; gambar Sebelum/Selepas melalui aplikasi, kemudian auto-fill terus ke fail Excel 12 tab untuk dihantar sebulan sekali kepada Unit Kontrak.</p>
+                <p class="card-desc">Isi rekod penukaran komponen &amp; gambar Sebelum/Selepas melalui aplikasi. Rekod yang disahkan tersimpan di Google Sheets akan sedia untuk dimuat turun terus ke fail Excel 12 tab.</p>
               </div>
               <button class="btn btn-primary" id="btnNewClaimEntry" type="button">+ Isi Borang Tuntutan</button>
             </div>
@@ -372,7 +372,7 @@
             <div class="claim-readiness-strip" id="claimReadinessStrip"></div>
           </div>
 
-          <div class="toolbar card" style="margin-top:14px;">
+          <div class="toolbar card" id="claimFilterToolbar" style="margin-top:14px;" hidden>
             <div class="search-box">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
               <input type="search" id="claimSearchInput" placeholder="Cari DMA ID, zon, no. siri (SN), komponen BQ..." />
@@ -1438,7 +1438,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-  <script src="dma-coordinates.js?v=46x"></script>
-  <script src="app.js?v=46x"></script>
+  <script src="dma-coordinates.js?v=46y"></script>
+  <script src="app.js?v=46y"></script>
 </body>
 </html>
