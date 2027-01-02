@@ -225,7 +225,7 @@ function readRows(sh, headers) {
       headers.forEach((h, i) => {
         const val = i < row.length ? row[i] : '';
         if (val instanceof Date) {
-          if (h === 'Tarikh_MY') {
+          if (h === 'Tarikh_MY' || h === 'Tarikh') {
             obj[h] = Utilities.formatDate(val, tz, 'yyyy-MM-dd');
           } else if (h === 'Masa_MY') {
             obj[h] = Utilities.formatDate(val, tz, 'HH:mm:ss');

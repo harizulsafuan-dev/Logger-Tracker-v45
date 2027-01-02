@@ -2574,6 +2574,11 @@
     if (val instanceof Date) return val.getTime();
     const str = String(val).trim();
     if (!str) return NaN;
+    // Parse date-only YYYY-MM-DD explicitly in local calendar date (elak anjakan UTC)
+    const md = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (md) {
+      return new Date(parseInt(md[1], 10), parseInt(md[2], 10) - 1, parseInt(md[3], 10), 0, 0, 0, 0).getTime();
+    }
     // Parse YYYY-MM-DDTHH:mm(:ss)? or YYYY-MM-DD HH:mm(:ss)? explicitly in local time (no UTC shift!)
     const m = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
     if (m) {
@@ -5015,11 +5020,11 @@
             cell.border = allThin;
           }
 
-          // Panel TARIKH (A{r+1}:A{r+10})
+          // Panel TARIKH (A{r+1}:A{r+10}) — guna Date.UTC supaya ExcelJS tulis tarikh tepat tanpa anjakan -8 jam MYT!
           ws.mergeCells(r + 1, 1, r + 10, 1);
           const cDate = ws.getCell(r + 1, 1);
           if (ent && ent.dateObj) {
-            cDate.value = new Date(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate());
+            cDate.value = new Date(Date.UTC(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate()));
             cDate.numFmt = 'dd/mm/yy';
           }
           cDate.font = { name: 'Calibri', size: 11, bold: true };
@@ -5279,7 +5284,7 @@
 
           const cDate = ws.getCell(r + 1, 1);
           if (ent.dateObj) {
-            cDate.value = new Date(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate());
+            cDate.value = new Date(Date.UTC(ent.dateObj.getFullYear(), ent.dateObj.getMonth(), ent.dateObj.getDate()));
             cDate.numFmt = 'dd/mm/yy';
           }
           cDate.font = { name: 'Calibri', size: 11, bold: true };
