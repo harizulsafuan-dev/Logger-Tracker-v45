@@ -7500,6 +7500,53 @@
       const b = document.getElementById('claimMonthlyReminderBanner');
       if (b) b.hidden = true;
     });
+    document.getElementById('btnDeleteAllClaims')?.addEventListener('click', () => {
+      if (!isAdminMode) {
+        showToast('Tindakan ini hanya dibenarkan untuk Mod Admin (HARIZUL / SYAZWAN).', 'error');
+        return;
+      }
+      const allClaims = getAllClaimEntries({ monthKey: 'all', wilayahFilter: 'all' });
+      if (allClaims.length === 0 && !(state.claimEntries || []).length) {
+        showToast('Tiada rekod tuntutan claim untuk dipadam.', 'info');
+        return;
+      }
+      openConfirm(
+        'Padam Semua Maklumat Tuntutan Claim?',
+        `AMARAN: Kesemua ${allClaims.length} item tuntutan claim (termasuk gambar claim) akan dipadam daripada aplikasi dan Google Sheets (BorangClaim, TuntutanClaim & FotoClaimData). Rekod Data Logger & pengambilan kekal selamat. Tindakan ini tidak boleh diundur!`,
+        async () => {
+          // Padam semua foto claim dalam IndexedDB & cache
+          (state.claimEntries || []).forEach((ce) => {
+            if (ce && ce.id) {
+              idbDeletePhoto(`claim:${ce.id}:before`);
+              idbDeletePhoto(`claim:${ce.id}:after`);
+            }
+          });
+          state.claimEntries = [];
+          (state.loggers || []).forEach((l) => {
+            (l.records || []).forEach((r) => {
+              if (r) {
+                r.claimItems = [];
+                r.claimZoneName = '';
+                r.beforePhotoDriveId = '';
+                r.afterPhotoDriveId = '';
+              }
+            });
+          });
+          recentlySavedClaims.clear();
+          pendingSyncQueue = pendingSyncQueue.filter((q) => q.action !== 'upsertClaimEntry' && q.action !== 'deleteClaimEntry');
+          savePendingQueue();
+          saveState();
+          renderAll();
+          checkMonthlyClaimReminder(false);
+          if (sheetConfig.url) {
+            const ok = await sheetPost({ action: 'deleteAllClaims' }, false);
+            if (ok) showToast('✓ Semua maklumat tuntutan claim berjaya dipadam daripada aplikasi & Google Sheets.', 'success');
+          } else {
+            showToast('✓ Semua maklumat tuntutan claim berjaya dipadam.', 'success');
+          }
+        }
+      );
+    });
     document.getElementById('btnClaimAutofillDownload')?.addEventListener('click', () => {
       exportClaimWorkbookXlsx({
         monthKey: claimViewMonthFilterVal,

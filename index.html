@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=47h" />
+  <link rel="stylesheet" href="styles.css?v=47i" />
 </head>
 <body>
   <div class="app-shell">
@@ -379,6 +379,9 @@
                 📂 Auto-Fill Terus ke Fail Excel Sedia Ada (.xlsx)
                 <input type="file" id="inputClaimExistingXlsx" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
               </label>
+              <button class="btn btn-danger" id="btnDeleteAllClaims" type="button" title="Padam semua rekod tuntutan claim (Admin sahaja)">
+                🗑 Padam Semua Claim
+              </button>
             </div>
 
             <div class="claim-readiness-strip" id="claimReadinessStrip"></div>
@@ -1464,7 +1467,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-  <script src="dma-coordinates.js?v=47h"></script>
-  <script src="app.js?v=47h"></script>
+  <script src="dma-coordinates.js?v=47i"></script>
+  <script src="app.js?v=47i"></script>
 </body>
 </html>

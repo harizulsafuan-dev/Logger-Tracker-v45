@@ -1192,6 +1192,23 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     return { ok: true, action: 'deleteClaimEntry', entryId: body.entryId };
   }
 
+  if (action === 'deleteAllClaims') {
+    const shStandalone = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
+    if (shStandalone.getLastRow() > 1) shStandalone.deleteRows(2, shStandalone.getLastRow() - 1);
+    const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
+    if (shClaims.getLastRow() > 1) shClaims.deleteRows(2, shClaims.getLastRow() - 1);
+    const shPhotos = ss.getSheetByName(SHEET_CLAIM_PHOTOS);
+    if (shPhotos && shPhotos.getLastRow() > 1) shPhotos.deleteRows(2, shPhotos.getLastRow() - 1);
+    // Kosongkan lajur claim pada RekodPengambilanKerosakan tanpa memadam rekod pembaikan
+    const recLast = shRecords.getLastRow();
+    const colStart = RECORD_HEADERS.indexOf('Claim_Items_BQ') + 1;
+    if (recLast >= 2 && colStart > 0 && shRecords.getLastColumn() >= colStart) {
+      const clearWidth = Math.min(4, shRecords.getLastColumn() - colStart + 1);
+      shRecords.getRange(2, colStart, recLast - 1, clearWidth).clearContent();
+    }
+    return { ok: true, action: 'deleteAllClaims' };
+  }
+
   if (action === 'uploadStandaloneClaimPhotos' && body.entryId) {
     const sh = ensureSheet(ss, SHEET_STANDALONE_CLAIMS, STANDALONE_CLAIM_HEADERS);
     const idx = findRowIndexById(sh, body.entryId);

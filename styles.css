@@ -1785,6 +1785,7 @@ body:not(.is-admin) #btnPrevTab,
 body:not(.is-admin) [data-open-tab="1"],
 body:not(.is-admin) #btnAddLoggerLoc,
 body:not(.is-admin) #btnDeleteAllLoggers,
+body:not(.is-admin) #btnDeleteAllClaims,
 body:not(.is-admin) #claimMonthlyReminderBanner,
 body:not(.is-admin) #claimAutoDlBar,
 body:not(.is-admin) #btnClearDemo {
