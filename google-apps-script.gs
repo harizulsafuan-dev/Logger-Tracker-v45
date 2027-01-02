@@ -18,6 +18,15 @@
 
 const API_TOKEN = ''; // Pilihan: isi kata laluan ringkas jika perlu. Biarkan kosong jika tiada.
 
+// NOTIFIKASI TELEGRAM AUTOMATIK (100% Percuma & Rasmi — 0% Risiko Ban)
+// 1. Buka Telegram -> cari @BotFather -> taip /newbot -> salin Bot Token ke bawah.
+// 2. Hantar mesej "hi" kepada bot baharu anda (atau masukkan bot ke Group), kemudian pilih fungsi
+//    "cariChatIdTelegram" di atas dan klik Run untuk lihat Chat ID anda, lalu tampal di bawah.
+// 3. Boleh isi lebih daripada satu Chat ID dipisahkan dengan koma (cth: '123456789,-100987654321').
+const TELEGRAM_BOT_TOKEN = '';
+const TELEGRAM_CHAT_ID = '';
+const APP_PUBLIC_URL = 'https://harizulsafuan-dev.github.io/Logger-Tracker-v45/';
+
 const MY_TZ = 'Asia/Kuala_Lumpur';
 const WORK_START_MIN = 8 * 60 + 30;  // 08:30 pagi
 const WORK_END_MIN = 17 * 60 + 30;   // 05:30 petang
@@ -182,6 +191,88 @@ function jsonOutput(obj) {
 function isAuthorized(token) {
   if (!API_TOKEN) return true;
   return String(token || '') === String(API_TOKEN);
+}
+
+/* ===========================
+ * NOTIFIKASI TELEGRAM BOT (RASMI & PERCUMA)
+ * =========================== */
+
+function escapeTgHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function hantarNotifikasiTelegram(mesejHtml) {
+  const token = String(TELEGRAM_BOT_TOKEN || '').trim();
+  const rawIds = String(TELEGRAM_CHAT_ID || '').trim();
+  if (!token || !rawIds) return false;
+  const chatIds = rawIds.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+  if (!chatIds.length) return false;
+
+  const url = 'https://api.telegram.org/bot' + token + '/sendMessage';
+  let anyOk = false;
+  chatIds.forEach((cid) => {
+    try {
+      const res = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({
+          chat_id: cid,
+          text: mesejHtml,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+        muteHttpExceptions: true,
+      });
+      if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+        anyOk = true;
+      }
+    } catch (err) {
+      // Jangan gagalkan simpanan utama jika Telegram tergendala sementara
+    }
+  });
+  return anyOk;
+}
+
+/**
+ * Jalankan fungsi ini di editor Apps Script selepas hantar mesej "hi" kepada bot anda
+ * (atau ke dalam Group yang mengandungi bot) untuk dapatkan nombor TELEGRAM_CHAT_ID.
+ */
+function cariChatIdTelegram() {
+  const token = String(TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) {
+    Logger.log('Sila isi TELEGRAM_BOT_TOKEN daripada @BotFather terlebih dahulu, kemudian tekan Save.');
+    return;
+  }
+  const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true });
+  const data = JSON.parse(res.getContentText() || '{}');
+  if (!data.ok || !Array.isArray(data.result) || !data.result.length) {
+    Logger.log('Tiada mesej dijumpai. Sila buka Telegram, cari bot anda, tekan START / hantar "hi", kemudian Run semula fungsi ini.');
+    return;
+  }
+  const seen = {};
+  data.result.forEach((u) => {
+    const chat = (u.message && u.message.chat) || (u.my_chat_member && u.my_chat_member.chat) || (u.channel_post && u.channel_post.chat);
+    if (chat && chat.id && !seen[chat.id]) {
+      seen[chat.id] = true;
+      const nama = chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(' ') || chat.username || '-';
+      Logger.log('Chat ID dijumpai => ' + chat.id + '  (' + chat.type + ': ' + nama + ')');
+    }
+  });
+}
+
+/**
+ * Jalankan fungsi ini SEKALI selepas isi TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID untuk uji penerimaan mesej.
+ */
+function ujiNotifikasiTelegram() {
+  const ok = hantarNotifikasiTelegram(
+    '✅ <b>Ujian Notifikasi LoggerTrack MY Berjaya!</b>\n'
+    + 'Notifikasi pengambilan data logger & tuntutan claim kini aktif dan akan dihantar secara automatik ke Telegram ini.\n'
+    + '🔗 ' + escapeTgHtml(APP_PUBLIC_URL)
+  );
+  Logger.log(ok ? 'Mesej ujian berjaya dihantar ke Telegram!' : 'Gagal hantar — semak TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID.');
 }
 
 function ensureSheet(ss, name, headers) {
@@ -520,6 +611,13 @@ function hantarPeringatanClaimBulanan() {
     subject: '[LoggerTrack MY] Peringatan Muat Turun Borang Claim Excel — Bulan ' + prevMonthKey + ' (' + rows.length + ' item)',
     body: lines.join('\n'),
   });
+
+  hantarNotifikasiTelegram(
+    '📅 <b>PERINGATAN TUNTUTAN CLAIM BULANAN (' + escapeTgHtml(prevMonthKey) + ')</b>\n'
+    + '• Jumlah Item: <b>' + rows.length + ' item</b>\n'
+    + '• Jumlah Tuntutan: <b>RM ' + grandTotal.toFixed(2) + '</b>\n'
+    + '📥 Muat turun Excel 1-klik:\n' + escapeTgHtml(APP_PUBLIC_URL + '?claimDownload=' + prevMonthKey)
+  );
 }
 
 /**
@@ -1114,9 +1212,28 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     }
     const rRow = recordToRow(body.dmaId, body.record);
     const rIdx = findRowIndexById(shRecords, body.record.id);
+    const isNewRecord = rIdx < 0;
     if (rIdx > 0) shRecords.getRange(rIdx, 1, 1, RECORD_HEADERS.length).setValues([rRow]);
     else shRecords.appendRow(rRow);
     syncClaimRowsForRecord(ss, body.dmaId, body.record, body.logger || null);
+
+    // Hantar notifikasi Telegram automatik apabila rekod pengambilan baharu dimasukkan
+    if (isNewRecord && String(body.record.retrieved || 'ya') !== 'belum') {
+      const rec = body.record;
+      const wilayah = (body.logger && body.logger.location && body.logger.location.name) || rec.locationName || '-';
+      const loggerType = rec.loggerType || (body.logger && body.logger.category) || '-';
+      const sn = rec.loggerUnitId || (body.logger && body.logger.serialNo) || '-';
+      const tech = rec.reportedBy || rec.retrievalBy || '-';
+      const tgl = String(rec.retrievalDate || rec.faultDate || '').replace('T', ' ');
+      hantarNotifikasiTelegram(
+        '🔔 <b>PENGAMBILAN DATA LOGGER BAHARU</b>\n'
+        + '📍 <b>DMA ID:</b> ' + escapeTgHtml(body.dmaId) + ' (' + escapeTgHtml(wilayah) + ')\n'
+        + '📟 <b>Jenis Logger:</b> ' + escapeTgHtml(loggerType) + (sn !== '-' ? ' · SN: ' + escapeTgHtml(sn) : '') + '\n'
+        + '👤 <b>Juruteknik:</b> ' + escapeTgHtml(tech) + '\n'
+        + '🕒 <b>Tarikh Ambil:</b> ' + escapeTgHtml(tgl || '-') + '\n'
+        + '🔗 ' + escapeTgHtml(APP_PUBLIC_URL)
+      );
+    }
     return { ok: true, action: 'upsertRecord', id: body.record.id };
   }
 
@@ -1176,9 +1293,24 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
       String(c.createdAt || new Date().toISOString()),
     ];
     const idx = findRowIndexById(sh, c.id);
+    const isNewClaim = idx < 0;
     if (idx > 0) sh.getRange(idx, 1, 1, STANDALONE_CLAIM_HEADERS.length).setValues([row]);
     else sh.appendRow(row);
     syncStandaloneClaimToSummarySheet(ss, c);
+
+    if (isNewClaim) {
+      const itemsList = (Array.isArray(c.claimItems) ? c.claimItems : String(c.claimItems || '').split(/[;,]+/))
+        .map((k) => (BQ_CATALOG_GS[String(k).trim()] ? BQ_CATALOG_GS[String(k).trim()].sheetName : ''))
+        .filter(Boolean);
+      hantarNotifikasiTelegram(
+        '📋 <b>REKOD TUNTUTAN CLAIM BAHARU</b>\n'
+        + '📍 <b>DMA / Zon:</b> ' + escapeTgHtml(String(c.dmaId || '').toUpperCase() + (c.zoneName ? ' ' + c.zoneName : '')) + ' (' + escapeTgHtml(c.wilayah || 'WTGH1') + ')\n'
+        + '📟 <b>SN:</b> ' + escapeTgHtml(c.serialNo || '-') + '\n'
+        + '🔧 <b>Komponen BQ:</b> ' + escapeTgHtml(itemsList.join(', ') || '-') + '\n'
+        + '👤 <b>Oleh:</b> ' + escapeTgHtml(c.submittedBy || '-') + '\n'
+        + '📅 <b>Tarikh:</b> ' + escapeTgHtml(String(c.date || '').slice(0, 10))
+      );
+    }
     return { ok: true, action: 'upsertClaimEntry', id: c.id };
   }
 
