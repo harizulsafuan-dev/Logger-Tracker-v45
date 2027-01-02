@@ -42,8 +42,12 @@ const SHEET_STAFF_PROFILES = 'ProfilStaf';
 const SHEET_CLAIMS = 'TuntutanClaim';
 const SHEET_STANDALONE_CLAIMS = 'BorangClaim';
 const SHEET_CLAIM_PHOTOS = 'FotoClaimData';
+const SHEET_STOCK = 'StokAlatGanti';
+const SHEET_STOCK_LOGS = 'LogStokAlatGanti';
 const DRIVE_CLAIM_PHOTO_FOLDER = 'LoggerTrack_Claim_Photos';
 const CLAIM_PHOTO_HEADERS = ['Photo_ID', 'Mime_Type', 'Chunk_1', 'Chunk_2', 'Chunk_3', 'Chunk_4', 'Chunk_5', 'Updated_At'];
+const STOCK_HEADERS = ['BQ_ID', 'Bil_BQ', 'Komponen', 'Baki_Semasa', 'Had_Minimum', 'Kemaskini_Terakhir'];
+const STOCK_LOG_HEADERS = ['Log_ID', 'Tarikh_MY', 'Masa_MY', 'BQ_ID', 'Komponen', 'Jenis', 'Perubahan', 'Baki_Selepas', 'Rujukan', 'Oleh', 'Dedup_Key'];
 
 const STANDALONE_CLAIM_HEADERS = [
   'ID_Claim',
@@ -1058,6 +1062,191 @@ function getStaffProfilesList(ss) {
     }));
 }
 
+/* ===========================
+ * PENGURUSAN STOK ALAT GANTI (12 ITEM BQ)
+ * =========================== */
+
+function ensureStockSeeded(ss) {
+  const sh = ensureSheet(ss, SHEET_STOCK, STOCK_HEADERS);
+  const existingRows = readRows(sh, STOCK_HEADERS);
+  const existingMap = {};
+  existingRows.forEach((r) => {
+    const id = String(r.BQ_ID || '').trim();
+    if (id) existingMap[id] = true;
+  });
+  Object.keys(BQ_CATALOG_GS).forEach((bqId) => {
+    if (!existingMap[bqId]) {
+      const meta = BQ_CATALOG_GS[bqId];
+      sh.appendRow([bqId, meta.bqCode, meta.sheetName, '0', '5', '']);
+    }
+  });
+  return sh;
+}
+
+function getStockItemsList(ss) {
+  const sh = ensureStockSeeded(ss);
+  const rows = readRows(sh, STOCK_HEADERS);
+  const byId = {};
+  rows.forEach((r) => {
+    const id = String(r.BQ_ID || '').trim();
+    if (id) byId[id] = r;
+  });
+  return Object.keys(BQ_CATALOG_GS).map((bqId) => {
+    const r = byId[bqId] || {};
+    const qty = parseInt(r.Baki_Semasa, 10);
+    const minQty = parseInt(r.Had_Minimum, 10);
+    return {
+      bqId: bqId,
+      qty: isNaN(qty) ? 0 : Math.max(0, qty),
+      minQty: isNaN(minQty) ? 5 : Math.max(0, minQty),
+      updatedAt: r.Kemaskini_Terakhir || '',
+    };
+  });
+}
+
+function getStockLogsList(ss, limitCount) {
+  const sh = ensureSheet(ss, SHEET_STOCK_LOGS, STOCK_LOG_HEADERS);
+  const rows = readRows(sh, STOCK_LOG_HEADERS);
+  const maxN = limitCount || 100;
+  const list = rows.map((r) => ({
+    logId: r.Log_ID,
+    dateMY: String(r.Tarikh_MY || '').slice(0, 10),
+    timeMY: String(r.Masa_MY || '').slice(0, 5),
+    bqId: r.BQ_ID || '',
+    label: r.Komponen || '',
+    type: r.Jenis || '',
+    delta: parseInt(r.Perubahan, 10) || 0,
+    balanceAfter: parseInt(r.Baki_Selepas, 10) || 0,
+    refNote: r.Rujukan || '',
+    byUser: r.Oleh || '',
+    dedupKey: r.Dedup_Key || '',
+  }));
+  list.reverse();
+  return list.slice(0, maxN);
+}
+
+function stockLogHasDedupKey(shLogs, dedupKey) {
+  const target = String(dedupKey || '').trim();
+  if (!target || shLogs.getLastRow() < 2) return false;
+  const col = shLogs.getRange(2, 11, shLogs.getLastRow() - 1, 1).getValues();
+  for (let i = 0; i < col.length; i++) {
+    if (String(col[i][0] || '').trim() === target) return true;
+  }
+  return false;
+}
+
+function adjustStockItem(ss, opts) {
+  const bqId = String((opts && opts.bqId) || '').trim();
+  const meta = BQ_CATALOG_GS[bqId];
+  if (!meta) return { ok: false, error: 'Komponen BQ tidak dikenali: ' + bqId };
+
+  const shStock = ensureStockSeeded(ss);
+  const shLogs = ensureSheet(ss, SHEET_STOCK_LOGS, STOCK_LOG_HEADERS);
+  const dedupKey = String((opts && opts.dedupKey) || '').trim();
+  if (dedupKey && stockLogHasDedupKey(shLogs, dedupKey)) {
+    return { ok: true, skippedDuplicate: true, bqId: bqId };
+  }
+
+  let idx = findRowIndexById(shStock, bqId);
+  if (idx < 2) {
+    shStock.appendRow([bqId, meta.bqCode, meta.sheetName, '0', '5', '']);
+    idx = shStock.getLastRow();
+  }
+
+  const curRow = shStock.getRange(idx, 1, 1, STOCK_HEADERS.length).getValues()[0];
+  const oldQty = Math.max(0, parseInt(curRow[3], 10) || 0);
+  const curMin = isNaN(parseInt(curRow[4], 10)) ? 5 : Math.max(0, parseInt(curRow[4], 10));
+  const mode = String((opts && opts.mode) || 'in').trim();
+  const qtyArg = Math.max(0, parseInt(opts && opts.qty, 10) || 0);
+  const hasMinOverride = opts && opts.minQty !== undefined && opts.minQty !== null && opts.minQty !== '';
+  const newMin = hasMinOverride ? Math.max(0, parseInt(opts.minQty, 10) || 0) : curMin;
+
+  let newQty = oldQty;
+  if (mode === 'in') newQty = oldQty + qtyArg;
+  else if (mode === 'out' || mode === 'auto_out') newQty = Math.max(0, oldQty - qtyArg);
+  else if (mode === 'set') newQty = qtyArg;
+
+  const delta = newQty - oldQty;
+  const myInfo = getMyTimeInfo();
+  shStock.getRange(idx, 1, 1, STOCK_HEADERS.length).setValues([[
+    bqId,
+    meta.bqCode,
+    meta.sheetName,
+    String(newQty),
+    String(newMin),
+    myInfo.iso,
+  ]]);
+
+  const logId = 'STK-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const refNote = String((opts && opts.refNote) || '').trim() || (mode === 'in' ? 'Stok Masuk' : (mode === 'set' ? 'Pelarasan Baki' : 'Pengeluaran'));
+  const byUser = String((opts && opts.byUser) || '').trim() || '-';
+  shLogs.appendRow([
+    logId,
+    myInfo.dateStr,
+    myInfo.timeStr.slice(0, 5),
+    bqId,
+    meta.sheetName,
+    mode,
+    String(delta),
+    String(newQty),
+    refNote,
+    byUser,
+    dedupKey,
+  ]);
+
+  // Hantar amaran Telegram automatik apabila stok berkurang & mencapai/bawah had minimum
+  const shouldAlert = (mode === 'out' || mode === 'auto_out' || (mode === 'set' && delta < 0))
+    && newMin > 0
+    && newQty <= newMin;
+  if (shouldAlert) {
+    const headerTxt = newQty === 0
+      ? '🚨 <b>STOK ALAT GANTI HABIS (0 UNIT)</b>'
+      : '⚠️ <b>AMARAN STOK ALAT GANTI RENDAH</b>';
+    hantarNotifikasiTelegram(
+      headerTxt + '\n'
+      + '🔧 <b>Komponen:</b> ' + escapeTgHtml(meta.sheetName + ' (' + meta.bqCode + ')') + '\n'
+      + '📦 <b>Baki Semasa:</b> <b>' + newQty + ' unit</b> (Had Min: ' + newMin + ' unit)\n'
+      + '📝 <b>Punca / Rujukan:</b> ' + escapeTgHtml(refNote) + '\n'
+      + '👤 <b>Oleh:</b> ' + escapeTgHtml(byUser) + '\n'
+      + '🔗 ' + escapeTgHtml(APP_PUBLIC_URL)
+    );
+  }
+
+  return {
+    ok: true,
+    bqId: bqId,
+    oldQty: oldQty,
+    newQty: newQty,
+    minQty: newMin,
+    delta: delta,
+    alerted: shouldAlert,
+  };
+}
+
+function autoDeductStockForItems(ss, refId, sourceLabel, dmaLabel, rawItems, byUser) {
+  const cleanRef = String(refId || '').trim();
+  if (!cleanRef) return;
+  const itemsArr = Array.isArray(rawItems)
+    ? rawItems
+    : String(rawItems || '').split(/[;,]+/).map((s) => s.trim()).filter(Boolean);
+  if (!itemsArr.length) return;
+
+  const seen = {};
+  itemsArr.forEach((rawId) => {
+    const bqId = String(rawId || '').trim();
+    if (!bqId || !BQ_CATALOG_GS[bqId] || seen[bqId]) return;
+    seen[bqId] = true;
+    adjustStockItem(ss, {
+      bqId: bqId,
+      mode: 'auto_out',
+      qty: 1,
+      refNote: sourceLabel + ' · ' + (dmaLabel || cleanRef),
+      byUser: byUser || '-',
+      dedupKey: cleanRef + '__' + bqId,
+    });
+  });
+}
+
 function getGpsHistoryList(ss, staffIdFilter, dateFilter) {
   const shHist = ensureSheet(ss, SHEET_GPS_HISTORY, GPS_HISTORY_HEADERS);
   const rows = readRows(shHist, GPS_HISTORY_HEADERS);
@@ -1144,6 +1333,8 @@ function doGet(e) {
     updatedAt: new Date().toISOString(),
     loggers: loggers,
     claimEntries: getStandaloneClaimsList(ss),
+    stockItems: getStockItemsList(ss),
+    stockLogs: getStockLogsList(ss, 100),
     liveStaff: getLiveStaffList(ss),
     staffProfiles: getStaffProfilesList(ss),
     adminPin: getSavedAdminPin(ss),
@@ -1216,6 +1407,18 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     if (rIdx > 0) shRecords.getRange(rIdx, 1, 1, RECORD_HEADERS.length).setValues([rRow]);
     else shRecords.appendRow(rRow);
     syncClaimRowsForRecord(ss, body.dmaId, body.record, body.logger || null);
+
+    // Auto-tolak stok alat ganti bagi komponen BQ yang ditukar (dilindungi Dedup_Key)
+    if (body.record.claimItems && body.record.claimItems.length) {
+      autoDeductStockForItems(
+        ss,
+        body.record.id,
+        'Pembaikan Logger',
+        String(body.dmaId || '').toUpperCase() + (body.record.claimZoneName ? ' ' + body.record.claimZoneName : ''),
+        body.record.claimItems,
+        body.record.repairedBy || body.record.reportedBy || '-'
+      );
+    }
 
     // Hantar notifikasi Telegram automatik apabila rekod pengambilan baharu dimasukkan
     if (isNewRecord && String(body.record.retrieved || 'ya') !== 'belum') {
@@ -1297,6 +1500,16 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     if (idx > 0) sh.getRange(idx, 1, 1, STANDALONE_CLAIM_HEADERS.length).setValues([row]);
     else sh.appendRow(row);
     syncStandaloneClaimToSummarySheet(ss, c);
+
+    // Auto-tolak stok alat ganti bagi komponen BQ yang dituntut (dilindungi Dedup_Key)
+    autoDeductStockForItems(
+      ss,
+      c.id,
+      'Tuntutan Claim',
+      String(c.dmaId || '').toUpperCase() + (c.zoneName ? ' ' + c.zoneName : ''),
+      c.claimItems,
+      c.submittedBy || '-'
+    );
 
     if (isNewClaim) {
       const itemsList = (Array.isArray(c.claimItems) ? c.claimItems : String(c.claimItems || '').split(/[;,]+/))
@@ -1490,6 +1703,26 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
   if (action === 'cleanupGpsNow') {
     const res = bersihDataGpsLuput(ss);
     return { ok: true, action: 'cleanupGpsNow', result: res };
+  }
+
+  if (action === 'adjustStock' && body.bqId) {
+    const res = adjustStockItem(ss, {
+      bqId: body.bqId,
+      mode: body.mode || 'in',
+      qty: body.qty,
+      minQty: body.minQty,
+      refNote: body.refNote || '',
+      byUser: body.byUser || '',
+      dedupKey: body.dedupKey || '',
+    });
+    if (!res.ok) return res;
+    return {
+      ok: true,
+      action: 'adjustStock',
+      result: res,
+      stockItems: getStockItemsList(ss),
+      stockLogs: getStockLogsList(ss, 100),
+    };
   }
 
   if (action === 'upsertStaffProfile' && body.profile && body.profile.name) {

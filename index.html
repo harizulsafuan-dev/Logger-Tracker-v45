@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="styles.css?v=47i" />
+  <link rel="stylesheet" href="styles.css?v=47j" />
 </head>
 <body>
   <div class="app-shell">
@@ -63,6 +63,11 @@
         <button class="nav-item" data-view="locations" type="button">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
           <span>Lokasi &amp; Peta</span>
+        </button>
+        <button class="nav-item" data-view="inventory" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+          <span>Stok Alat Ganti</span>
+          <span class="nav-badge zero" id="navStockBadge">0</span>
         </button>
         <button class="nav-item" data-view="reports" type="button">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
@@ -563,7 +568,53 @@
           </div>
         </section>
 
-        <!-- VIEW 5: REPORTS & EXPORT -->
+        <!-- VIEW 5: SPARE-PARTS INVENTORY (ADMIN ONLY) -->
+        <section class="view" id="view-inventory">
+          <div class="card no-print" style="margin-bottom: 16px;">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📦 Pengurusan Stok Alat Ganti (12 Item BQ)</h2>
+                <p class="card-desc">Auto-tolak 1 unit setiap kali Tuntutan Claim atau Pembaikan disimpan · Amaran stok rendah dihantar automatik ke Telegram</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btnOpenStockModal" type="button">+ Masuk / Kemaskini Stok</button>
+                <button class="btn btn-secondary" id="btnExportStockCsv" type="button">📥 Eksport CSV Stok</button>
+              </div>
+            </div>
+
+            <div class="stock-kpi-grid" id="stockKpiGrid"></div>
+            <div class="stock-alert-banner" id="stockAlertBanner" hidden></div>
+          </div>
+
+          <div class="card" style="margin-bottom: 16px;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Baki Semasa 12 Komponen BQ</h3>
+                <p class="card-desc">Gunakan butang pantas <strong>+ Masuk</strong>, <strong>− Keluar</strong> atau <strong>⚙ Had Min.</strong> pada setiap baris</p>
+              </div>
+              <div class="btn-row no-print">
+                <select id="stockStatusFilter" class="select-input" aria-label="Tapis status stok">
+                  <option value="all">Semua Komponen (12)</option>
+                  <option value="alert">Stok Rendah &amp; Habis Sahaja</option>
+                  <option value="ok">Mencukupi Sahaja</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-scroll" id="stockTableWrap"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Log Pergerakan Stok Terkini</h3>
+                <p class="card-desc">Rekod audit automatik (auto-tolak Claim/Pembaikan) &amp; kemaskini stok manual (30 transaksi terkini)</p>
+              </div>
+            </div>
+            <div class="table-scroll" id="stockLogsTableWrap"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: REPORTS & EXPORT -->
         <section class="view" id="view-reports">
           <div class="reports-grid no-print">
             <div class="card">
@@ -819,6 +870,10 @@
       <button class="bottom-nav-item" data-view="locations" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
         <span>Lokasi</span>
+      </button>
+      <button class="bottom-nav-item" data-view="inventory" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+        <span>Stok</span>
       </button>
       <button class="bottom-nav-item" data-view="reports" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8"/></svg>
@@ -1452,6 +1507,61 @@
     </div>
   </div>
 
+  <!-- MODAL: STOCK ADJUSTMENT / RESTOCK (ADMIN ONLY) -->
+  <div class="modal-backdrop" id="stockAdjustModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockAdjustTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="stockAdjustTitle">Kemaskini Stok Alat Ganti</h2>
+          <p class="modal-subtitle">Tambah stok masuk (PO/Pembekal), keluarkan stok manual, atau tetapkan had amaran minimum Telegram</p>
+        </div>
+        <button class="icon-btn" data-close-modal="stockAdjustModal" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <form id="stockAdjustForm" class="modal-body" novalidate>
+        <div class="form-grid">
+          <div class="form-group span-2">
+            <label for="stBqId">Komponen Alat Ganti (BQ) <span class="req">*</span></label>
+            <select id="stBqId" required></select>
+          </div>
+
+          <div class="form-group span-2">
+            <label for="stActionType">Jenis Tindakan <span class="req">*</span></label>
+            <select id="stActionType" required>
+              <option value="in">+ Stok Masuk / Restock (Tambah ke Baki)</option>
+              <option value="out">− Pengeluaran Manual (Tolak dari Baki)</option>
+              <option value="set">⚙ Tetap Baki Semasa &amp; Had Minimum (Audit/Stok Awal)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="stQty" id="stQtyLabel">Kuantiti Masuk (Unit) <span class="req">*</span></label>
+            <input type="number" id="stQty" min="0" step="1" value="1" required />
+          </div>
+
+          <div class="form-group">
+            <label for="stMinQty">Had Minimum Amaran Telegram</label>
+            <input type="number" id="stMinQty" min="0" step="1" value="5" />
+            <small class="form-hint">Amaran dihantar bila baki &le; had ini.</small>
+          </div>
+
+          <div class="form-group span-2">
+            <div class="stock-preview-box" id="stCurrentPreview">Baki semasa: 0 unit</div>
+          </div>
+
+          <div class="form-group span-2">
+            <label for="stRefNote">Rujukan / Catatan</label>
+            <input type="text" id="stRefNote" placeholder="cth: PO #2027-01 / Stok Awal Stor / Pembekal ABC" />
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn btn-ghost" data-close-modal="stockAdjustModal" type="button">Batal</button>
+          <button class="btn btn-primary" type="submit">Simpan Perubahan Stok</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- PHOTO LIGHTBOX -->
   <div class="lightbox" id="lightbox" hidden aria-hidden="true">
     <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Tutup gambar">✕</button>
@@ -1467,7 +1577,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
-  <script src="dma-coordinates.js?v=47i"></script>
-  <script src="app.js?v=47i"></script>
+  <script src="dma-coordinates.js?v=47j"></script>
+  <script src="app.js?v=47j"></script>
 </body>
 </html>
