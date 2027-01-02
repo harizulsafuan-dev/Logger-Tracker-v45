@@ -4224,18 +4224,21 @@
 
   function isClaimConfirmedInCloud(ent) {
     if (!ent) return false;
+    const hasAnyBefore = Boolean(ent.beforePhotoLocal || ent.beforePhotoDriveId);
+    const hasAnyAfter = Boolean(ent.afterPhotoLocal || ent.afterPhotoDriveId);
+    // Laporan bergambar claim perlu sekurang-kurangnya gambar Sebelum/Selepas disahkan di Google Sheets/Drive
+    if (!hasAnyBefore && !hasAnyAfter) return false;
     if (ent.source === 'standalone') {
       const ce = ent.claimEntry;
       if (!ce || ce._localOnly || ce._uploadingPhotos || ce._photoSyncFailed) return false;
       const needsBefore = Boolean(ent.beforePhotoLocal) && !ent.beforePhotoDriveId;
       const needsAfter = Boolean(ent.afterPhotoLocal) && !ent.afterPhotoDriveId;
       if (needsBefore || needsAfter) return false;
-      return true;
+      return Boolean(ent.beforePhotoDriveId || ent.afterPhotoDriveId);
     }
-    // Rekod dari pembaikan: disahkan jika tiada gambar tempatan yang masih belum ada ID Drive
     const needsBefore = Boolean(ent.beforePhotoLocal) && !ent.beforePhotoDriveId;
     const needsAfter = Boolean(ent.afterPhotoLocal) && !ent.afterPhotoDriveId;
-    return !needsBefore && !needsAfter;
+    return !needsBefore && !needsAfter && Boolean(ent.beforePhotoDriveId || ent.afterPhotoDriveId);
   }
 
   function syncStandaloneClaimEntryToCloud(entryId, showFeedback = false) {
@@ -4442,11 +4445,14 @@
         : `<div class="claim-photo-empty">${ent.afterPhotoDriveId ? '✓ Di Drive' : 'Tiada gambar'}</div>`;
 
       const isUploading = Boolean(ent.claimEntry?._uploadingPhotos);
+      const hasNoPhotosAtAll = !ent.beforePhotoLocal && !ent.beforePhotoDriveId && !ent.afterPhotoLocal && !ent.afterPhotoDriveId;
       const syncLabel = isUploading
         ? '⏳ Sedang mengesahkan gambar ke Google Sheets...'
-        : '⚠️ Belum disahkan di Google Sheets / Drive';
+        : (hasNoPhotosAtAll
+          ? '⚠️ Tiada gambar tersimpan — klik Edit / Foto untuk muat naik gambar'
+          : '⚠️ Gambar belum disahkan di Google Sheets — klik Sahkan ke Sheets');
 
-      const retryBtn = (ent.source === 'standalone' && !isUploading)
+      const retryBtn = (ent.source === 'standalone' && !isUploading && !hasNoPhotosAtAll)
         ? `<button class="btn btn-xs btn-primary" data-retry-claim-sync="${escapeHtml(ent.entryId)}" type="button">↻ Sahkan ke Sheets</button>`
         : '';
       const editBtn = ent.source === 'standalone'
@@ -4595,6 +4601,10 @@
     const existingIdx = editId ? state.claimEntries.findIndex((c) => c.id === editId) : -1;
     const prev = existingIdx >= 0 ? state.claimEntries[existingIdx] : null;
 
+    const newBeforePhoto = pendingPhotos.claimBeforePhotos[0] || '';
+    const newAfterPhoto = pendingPhotos.claimAfterPhotos[0] || '';
+    const beforeChanged = Boolean(newBeforePhoto) && newBeforePhoto !== (prev?.beforePhoto || '');
+    const afterChanged = Boolean(newAfterPhoto) && newAfterPhoto !== (prev?.afterPhoto || '');
     const entry = {
       id: editId || `CLM-${Date.now()}`,
       createdAt: prev?.createdAt || new Date().toISOString(),
@@ -4605,10 +4615,10 @@
       serialNo,
       damageText,
       claimItems,
-      beforePhoto: pendingPhotos.claimBeforePhotos[0] || '',
-      afterPhoto: pendingPhotos.claimAfterPhotos[0] || '',
-      beforePhotoDriveId: prev?.beforePhotoDriveId || '',
-      afterPhotoDriveId: prev?.afterPhotoDriveId || '',
+      beforePhoto: newBeforePhoto,
+      afterPhoto: newAfterPhoto,
+      beforePhotoDriveId: beforeChanged ? '' : (prev?.beforePhotoDriveId || ''),
+      afterPhotoDriveId: afterChanged ? '' : (prev?.afterPhotoDriveId || ''),
       submittedBy: prev?.submittedBy || gpsProfile.name || '',
       _localOnly: true,
     };
@@ -4873,6 +4883,7 @@
         : null;
 
       const photoCache = await preloadClaimPhotosMap(entries);
+      let embeddedPhotoCount = 0;
 
       const colWidths = [11.6, 8.7, 3.3, 9.7, 25.4, 8.7, 8.7, 12.4, 9.0, 13.7, 13.7, 9.7, 10.3, 8.7, 8.7];
       const thinSide = { style: 'thin', color: { argb: 'FF000000' } };
@@ -5063,8 +5074,9 @@
               ws.addImage(imgId, {
                 tl: { col: 5.12, row: r + 0.15 },
                 br: { col: 9.88, row: r + 9.85 },
-                editAs: 'oneCell',
+                editAs: 'twoCell',
               });
+              embeddedPhotoCount++;
             }
             const aData = photoCache.get(`a:${ent.entryId}`);
             if (aData) {
@@ -5072,8 +5084,9 @@
               ws.addImage(imgId, {
                 tl: { col: 10.12, row: r + 0.15 },
                 br: { col: 14.88, row: r + 9.85 },
-                editAs: 'oneCell',
+                editAs: 'twoCell',
               });
+              embeddedPhotoCount++;
             }
           }
         }
@@ -5084,12 +5097,19 @@
       const interimSlug = interimText ? interimText.replace(/[^A-Za-z0-9_-]+/g, '_') : 'BULANAN';
       downloadXlsxBuffer(buffer, `FOTO_CLAIM_INSTRUMEN_${interimSlug}_${monthSlug}.xlsx`);
 
-      showToast(
-        entries.length
-          ? `✓ Fail Claim Excel berjaya dimuat turun (${entries.length} item diisi automatik)!`
-          : '✓ Templat Fail Claim Excel 12 tab dimuat turun (tiada rekod tuntutan bagi tempoh ini).',
-        'success'
-      );
+      if (entries.length > 0 && embeddedPhotoCount === 0) {
+        showToast(
+          `⚠️ ${entries.length} item diisi, tetapi 0 gambar ditemui dalam rekod! Pastikan Apps Script terkini sudah di-Deploy & gambar dimuat naik pada rekod tuntutan.`,
+          'error'
+        );
+      } else {
+        showToast(
+          entries.length
+            ? `✓ Fail Claim Excel dimuat turun (${entries.length} item · ${embeddedPhotoCount} gambar SEBELUM/SELEPAS dimasukkan)!`
+            : '✓ Templat Fail Claim Excel 12 tab dimuat turun (tiada rekod tuntutan bagi tempoh ini).',
+          'success'
+        );
+      }
     } catch (err) {
       showToast(`Gagal menjana Fail Claim Excel: ${err.message}`, 'error');
     } finally {
@@ -5128,6 +5148,7 @@
       await wb.xlsx.load(arrayBuf);
 
       const photoCache = await preloadClaimPhotosMap(entries);
+      let embeddedPhotoCount = 0;
       const thinSide = { style: 'thin', color: { argb: 'FF000000' } };
       const allThin = { top: thinSide, left: thinSide, bottom: thinSide, right: thinSide };
 
@@ -5285,7 +5306,7 @@
             ws.addImage(imgId, {
               tl: { col: 5.12, row: r + 0.15 },
               br: { col: 9.88, row: r + 9.85 },
-              editAs: 'oneCell',
+              editAs: 'twoCell',
             });
           }
           const aData = photoCache.get(`a:${ent.entryId}`);
@@ -5294,7 +5315,7 @@
             ws.addImage(imgId, {
               tl: { col: 10.12, row: r + 0.15 },
               br: { col: 14.88, row: r + 9.85 },
-              editAs: 'oneCell',
+              editAs: 'twoCell',
             });
           }
           filledCount++;
@@ -6571,7 +6592,8 @@
         img.onerror = finishOne;
         img.onload = () => {
           try {
-            const maxDim = 900;
+            const maxDim = (targetKey === 'claimBeforePhotos' || targetKey === 'claimAfterPhotos') ? 760 : 900;
+            const jpgQuality = (targetKey === 'claimBeforePhotos' || targetKey === 'claimAfterPhotos') ? 0.68 : 0.72;
             let { width, height } = img;
             if (width > maxDim || height > maxDim) {
               if (width >= height) { height = Math.round((height * maxDim) / width); width = maxDim; }
@@ -6581,7 +6603,7 @@
             canvas.width = width;
             canvas.height = height;
             canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+            const dataUrl = canvas.toDataURL('image/jpeg', jpgQuality);
             pendingPhotos[targetKey].push(dataUrl);
             renderPhotoPreviews(targetKey, previewElId);
           } finally {

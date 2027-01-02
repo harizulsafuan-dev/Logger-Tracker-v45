@@ -32,7 +32,9 @@ const SHEET_GPS_SETTINGS = 'TetapanGPS';
 const SHEET_STAFF_PROFILES = 'ProfilStaf';
 const SHEET_CLAIMS = 'TuntutanClaim';
 const SHEET_STANDALONE_CLAIMS = 'BorangClaim';
+const SHEET_CLAIM_PHOTOS = 'FotoClaimData';
 const DRIVE_CLAIM_PHOTO_FOLDER = 'LoggerTrack_Claim_Photos';
+const CLAIM_PHOTO_HEADERS = ['Photo_ID', 'Mime_Type', 'Chunk_1', 'Chunk_2', 'Chunk_3', 'Chunk_4', 'Chunk_5', 'Updated_At'];
 
 const STANDALONE_CLAIM_HEADERS = [
   'ID_Claim',
@@ -606,7 +608,68 @@ function saveClaimPhotoToDrive(dataUrl, fileName) {
 }
 
 function driveFileUrl(fileId) {
-  return fileId ? ('https://drive.google.com/file/d/' + fileId + '/view') : '';
+  if (!fileId) return '';
+  if (String(fileId).indexOf('SHEET:') === 0) return 'Tersimpan di Sheet (' + String(fileId).slice(6) + ')';
+  return 'https://drive.google.com/file/d/' + fileId + '/view';
+}
+
+function saveClaimPhotoToSheet(ss, photoKey, dataUrl) {
+  if (!dataUrl || String(dataUrl).indexOf('base64,') < 0) return '';
+  try {
+    const parts = String(dataUrl).split('base64,');
+    const mimeMatch = parts[0].match(/data:(image\/[a-zA-Z0-9+.-]+);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const b64 = parts[1] || '';
+    if (!b64) return '';
+    const CHUNK_SIZE = 45000;
+    const c1 = b64.slice(0, CHUNK_SIZE);
+    const c2 = b64.slice(CHUNK_SIZE, CHUNK_SIZE * 2);
+    const c3 = b64.slice(CHUNK_SIZE * 2, CHUNK_SIZE * 3);
+    const c4 = b64.slice(CHUNK_SIZE * 3, CHUNK_SIZE * 4);
+    const c5 = b64.slice(CHUNK_SIZE * 4, CHUNK_SIZE * 5);
+    const sh = ensureSheet(ss, SHEET_CLAIM_PHOTOS, CLAIM_PHOTO_HEADERS);
+    const row = [photoKey, mime, c1, c2, c3, c4, c5, new Date().toISOString()];
+    const idx = findRowIndexById(sh, photoKey);
+    if (idx > 0) sh.getRange(idx, 1, 1, CLAIM_PHOTO_HEADERS.length).setValues([row]);
+    else sh.appendRow(row);
+    return 'SHEET:' + photoKey;
+  } catch (err) {
+    return '';
+  }
+}
+
+function readClaimPhotoFromSheet(ss, photoKey) {
+  const sh = ss.getSheetByName(SHEET_CLAIM_PHOTOS);
+  if (!sh) return '';
+  const idx = findRowIndexById(sh, photoKey);
+  if (idx < 2) return '';
+  const row = sh.getRange(idx, 1, 1, CLAIM_PHOTO_HEADERS.length).getValues()[0];
+  const mime = String(row[1] || 'image/jpeg').trim();
+  const b64 = [row[2], row[3], row[4], row[5], row[6]].map((x) => String(x || '')).join('');
+  if (!b64) return '';
+  return 'data:' + mime + ';base64,' + b64;
+}
+
+function deleteClaimPhotosFromSheet(ss, prefixId) {
+  const sh = ss.getSheetByName(SHEET_CLAIM_PHOTOS);
+  if (!sh || sh.getLastRow() < 2) return;
+  const col = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  const target = String(prefixId || '').trim();
+  for (let i = col.length - 1; i >= 0; i--) {
+    const k = String(col[i][0] || '').trim();
+    if (k === target + '_SEBELUM' || k === target + '_SELEPAS') {
+      sh.deleteRow(i + 2);
+    }
+  }
+}
+
+function saveClaimPhotoSmart(ss, dataUrl, fileName, photoKey) {
+  if (!dataUrl || String(dataUrl).indexOf('base64,') < 0) return '';
+  // 1. Cuba simpan ke Google Drive dahulu (jika kebenaran Drive telah diberi)
+  const driveId = saveClaimPhotoToDrive(dataUrl, fileName);
+  if (driveId) return driveId;
+  // 2. Fallback automatik: simpan terus ke tab FotoClaimData dalam Google Sheets (tiada kebenaran tambahan diperlukan!)
+  return saveClaimPhotoToSheet(ss, photoKey, dataUrl);
 }
 
 function deleteClaimRowsForRecord(shClaims, recordId) {
@@ -874,8 +937,14 @@ function doGet(e) {
   }
 
   if (action === 'getPhotoBase64' && params.fileId) {
+    const fid = String(params.fileId).trim();
+    if (fid.indexOf('SHEET:') === 0) {
+      const sheetDataUrl = readClaimPhotoFromSheet(ss, fid.slice(6));
+      if (sheetDataUrl) return jsonOutput({ ok: true, dataUrl: sheetDataUrl });
+      return jsonOutput({ ok: false, error: 'Foto tidak ditemui dalam FotoClaimData.' });
+    }
     try {
-      const file = DriveApp.getFileById(String(params.fileId).trim());
+      const file = DriveApp.getFileById(fid);
       const blob = file.getBlob();
       const mime = blob.getContentType() || 'image/jpeg';
       const b64 = Utilities.base64Encode(blob.getBytes());
@@ -972,10 +1041,10 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     let afterId = '';
     const prefix = String(body.dmaId || 'DMA').replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(body.recordId).replace(/[^A-Za-z0-9_-]/g, '');
     if (body.beforePhotoBase64) {
-      beforeId = saveClaimPhotoToDrive(body.beforePhotoBase64, prefix + '_SEBELUM');
+      beforeId = saveClaimPhotoSmart(ss, body.beforePhotoBase64, prefix + '_SEBELUM', String(body.recordId) + '_SEBELUM');
     }
     if (body.afterPhotoBase64) {
-      afterId = saveClaimPhotoToDrive(body.afterPhotoBase64, prefix + '_SELEPAS');
+      afterId = saveClaimPhotoSmart(ss, body.afterPhotoBase64, prefix + '_SELEPAS', String(body.recordId) + '_SELEPAS');
     }
     if (rIdx > 0) {
       const colBefore = RECORD_HEADERS.indexOf('Foto_Sebelum_ID') + 1;
@@ -1034,6 +1103,7 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     if (idx > 0) sh.deleteRow(idx);
     const shClaims = ensureSheet(ss, SHEET_CLAIMS, CLAIM_HEADERS);
     deleteClaimRowsForRecord(shClaims, body.entryId);
+    deleteClaimPhotosFromSheet(ss, body.entryId);
     return { ok: true, action: 'deleteClaimEntry', entryId: body.entryId };
   }
 
@@ -1044,10 +1114,10 @@ function handleSingleAction(ss, shLoggers, shRecords, body) {
     let afterId = '';
     const prefix = String(body.dmaId || 'DMA').replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(body.entryId).replace(/[^A-Za-z0-9_-]/g, '');
     if (body.beforePhotoBase64) {
-      beforeId = saveClaimPhotoToDrive(body.beforePhotoBase64, prefix + '_SEBELUM');
+      beforeId = saveClaimPhotoSmart(ss, body.beforePhotoBase64, prefix + '_SEBELUM', String(body.entryId) + '_SEBELUM');
     }
     if (body.afterPhotoBase64) {
-      afterId = saveClaimPhotoToDrive(body.afterPhotoBase64, prefix + '_SELEPAS');
+      afterId = saveClaimPhotoSmart(ss, body.afterPhotoBase64, prefix + '_SELEPAS', String(body.entryId) + '_SELEPAS');
     }
     if (idx > 0) {
       if (beforeId) sh.getRange(idx, 9).setValue(beforeId);
