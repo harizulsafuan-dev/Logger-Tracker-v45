@@ -354,37 +354,9 @@
         return curY;
       }
 
-      function drawBackground(tMs) {
-        const grad = ctx.createLinearGradient(0, 0, W, H);
-        grad.addColorStop(0, '#050b18');
-        grad.addColorStop(0.55, '#0f172a');
-        grad.addColorStop(1, '#172554');
-        ctx.fillStyle = grad;
+      function drawBackground() {
+        ctx.fillStyle = '#0f172a';
         ctx.fillRect(0, 0, W, H);
-
-        // Subtle moving glows
-        const shift = Math.sin(tMs / 4000) * 60;
-        const g1 = ctx.createRadialGradient(340 + shift, 200, 40, 340 + shift, 200, 620);
-        g1.addColorStop(0, 'rgba(37, 99, 235, 0.22)');
-        g1.addColorStop(1, 'rgba(37, 99, 235, 0)');
-        ctx.fillStyle = g1;
-        ctx.fillRect(0, 0, W, H);
-
-        const g2 = ctx.createRadialGradient(1620 - shift, 860, 30, 1620 - shift, 860, 580);
-        g2.addColorStop(0, 'rgba(14, 165, 233, 0.18)');
-        g2.addColorStop(1, 'rgba(14, 165, 233, 0)');
-        ctx.fillStyle = g2;
-        ctx.fillRect(0, 0, W, H);
-
-        // Subtle technical grid
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < W; gx += 80) {
-          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
-        }
-        for (let gy = 0; gy < H; gy += 80) {
-          ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
-        }
       }
 
       function drawTopChrome(sceneLabel, stepNum) {
