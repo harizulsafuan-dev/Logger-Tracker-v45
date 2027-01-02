@@ -14,6 +14,8 @@
   const ADMIN_SESSION_KEY = 'loggertrack_my_admin_session_v1';
   const ADMIN_PIN_KEY = 'loggertrack_my_admin_pin_v1';
   const ADMIN_VERIFIED_KEY = 'loggertrack_my_admin_verified_v1';
+  const CLAIM_DL_MONTHS_KEY = 'loggertrack_my_claim_downloaded_months_v1';
+  const CLAIM_AUTODL_KEY = 'loggertrack_my_claim_autodl_v1';
   const DEFAULT_ADMIN_PIN = 'admin';
 
   const GPS_WORK_START_MIN = 8 * 60 + 30;  // 08:30 pagi MYT
@@ -4030,6 +4032,128 @@
   let claimViewWilayahFilterVal = 'all';
   let claimTabFilterVal = 'all';
   let claimLogoCacheBase64 = null;
+  let pendingReminderMonthKey = '';
+  let monthlyAutoDlTriggeredThisSession = false;
+  let urlRequestedClaimDownloadMonth = '';
+
+  function loadDownloadedClaimMonths() {
+    try {
+      const raw = localStorage.getItem(CLAIM_DL_MONTHS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function markClaimMonthDownloaded(monthKey, entries = []) {
+    const map = loadDownloadedClaimMonths();
+    const nowIso = new Date().toISOString();
+    if (monthKey && monthKey !== 'all') {
+      map[monthKey] = nowIso;
+    } else if (Array.isArray(entries)) {
+      const keys = new Set(entries.map((e) => getDateMonthKey(e.dateRaw)).filter((k) => k && k !== 'lain'));
+      keys.forEach((k) => { map[k] = nowIso; });
+    }
+    try {
+      localStorage.setItem(CLAIM_DL_MONTHS_KEY, JSON.stringify(map));
+    } catch (e) { /* ignore */ }
+    checkMonthlyClaimReminder(false);
+  }
+
+  function isClaimAutoDownloadEnabled() {
+    try {
+      const raw = localStorage.getItem(CLAIM_AUTODL_KEY);
+      if (raw === null) return true; // Aktif secara lalai untuk Admin
+      return raw === '1';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setClaimAutoDownloadEnabled(enabled) {
+    try {
+      localStorage.setItem(CLAIM_AUTODL_KEY, enabled ? '1' : '0');
+    } catch (e) { /* ignore */ }
+  }
+
+  function getMalaysiaPrevAndCurrentMonth() {
+    const parts = getMalaysiaNowParts();
+    const [yStr, mStr, dStr] = String(parts.dateStr || '').split('-');
+    const y = parseInt(yStr, 10) || new Date().getFullYear();
+    const m = parseInt(mStr, 10) || (new Date().getMonth() + 1);
+    const day = parseInt(dStr, 10) || new Date().getDate();
+    const curKey = `${y}-${String(m).padStart(2, '0')}`;
+    const prevY = m === 1 ? y - 1 : y;
+    const prevM = m === 1 ? 12 : m - 1;
+    const prevKey = `${prevY}-${String(prevM).padStart(2, '0')}`;
+    return { curKey, prevKey, day };
+  }
+
+  function checkMonthlyClaimReminder(allowAutoDownload = false) {
+    const banner = document.getElementById('claimMonthlyReminderBanner');
+    const textEl = document.getElementById('claimMonthlyReminderText');
+    const chkEl = document.getElementById('chkClaimAutoDownload');
+    const metaEl = document.getElementById('claimLastDownloadMeta');
+    const autoOn = isClaimAutoDownloadEnabled();
+    if (chkEl) chkEl.checked = autoOn;
+
+    const dlMap = loadDownloadedClaimMonths();
+    if (metaEl) {
+      const latestKeys = Object.keys(dlMap).sort((a, b) => String(dlMap[b]).localeCompare(String(dlMap[a])));
+      metaEl.textContent = latestKeys.length
+        ? `Muat turun terakhir: ${formatMonthKey(latestKeys[0])} · Rekod claim kekal tersimpan (tidak auto-padam).`
+        : 'Rekod claim disimpan kekal di Google Sheets (tidak auto-padam).';
+    }
+
+    if (!isAdminMode) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    const { curKey, prevKey, day } = getMalaysiaPrevAndCurrentMonth();
+    const prevEntries = getAllClaimEntries({ monthKey: prevKey, wilayahFilter: 'all' });
+    const curEntries = getAllClaimEntries({ monthKey: curKey, wilayahFilter: 'all' });
+
+    let targetMonth = '';
+    let targetEntries = [];
+    let isPrevMonthOverdue = false;
+
+    if (prevEntries.length > 0 && !dlMap[prevKey]) {
+      targetMonth = prevKey;
+      targetEntries = prevEntries;
+      isPrevMonthOverdue = true;
+    } else if (day >= 28 && curEntries.length > 0 && !dlMap[curKey]) {
+      targetMonth = curKey;
+      targetEntries = curEntries;
+    }
+
+    pendingReminderMonthKey = targetMonth;
+    if (!targetMonth) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    if (banner && textEl) {
+      const label = formatMonthKey(targetMonth);
+      textEl.textContent = isPrevMonthOverdue
+        ? `Fail Claim bulan lepas (${label} · ${targetEntries.length} item) belum dimuat turun untuk Unit Kontrak.`
+        : `Hujung bulan! Fail Claim ${label} (${targetEntries.length} item) sedia dimuat turun untuk Unit Kontrak.`;
+      banner.hidden = false;
+    }
+
+    // Jika bulan lepas tertinggal & suis auto-muat turun aktif, muat turun automatik sekali pada sesi ini
+    if (allowAutoDownload && isPrevMonthOverdue && autoOn && !monthlyAutoDlTriggeredThisSession && typeof window.ExcelJS !== 'undefined') {
+      monthlyAutoDlTriggeredThisSession = true;
+      showToast(`📥 Auto-Muat Turun: Menjana Fail Claim bulan lepas (${formatMonthKey(targetMonth)}) secara automatik...`, 'info');
+      exportClaimWorkbookXlsx({
+        monthKey: targetMonth,
+        wilayahFilter: 'all',
+        interimText: '',
+        triggerBtnId: 'btnClaimReminderDownload',
+      });
+    }
+  }
 
   function renderClaimItemsPickerInto(gridId, selectedIds = []) {
     const grid = document.getElementById(gridId);
@@ -4363,6 +4487,7 @@
     if (wilSel && wilSel.value !== claimViewWilayahFilterVal) {
       wilSel.value = claimViewWilayahFilterVal;
     }
+    checkMonthlyClaimReminder(false);
 
     const scoped = getAllClaimEntries({
       monthKey: claimViewMonthFilterVal,
@@ -5101,6 +5226,9 @@
       const monthSlug = monthKey === 'all' ? 'SEMUA' : monthKey;
       const interimSlug = interimText ? interimText.replace(/[^A-Za-z0-9_-]+/g, '_') : 'BULANAN';
       downloadXlsxBuffer(buffer, `FOTO_CLAIM_INSTRUMEN_${interimSlug}_${monthSlug}.xlsx`);
+      if (entries.length > 0) {
+        markClaimMonthDownloaded(monthKey, entries);
+      }
 
       if (entries.length > 0 && embeddedPhotoCount === 0) {
         showToast(
@@ -5338,6 +5466,9 @@
       const outBuf = await wb.xlsx.writeBuffer();
       const baseName = file.name.replace(/\.xlsx$/i, '');
       downloadXlsxBuffer(outBuf, `${baseName}_AUTOFILL.xlsx`);
+      if (entries.length > 0) {
+        markClaimMonthDownloaded(monthKey, entries);
+      }
 
       showToast(
         filledCount > 0
@@ -7341,6 +7472,34 @@
       renderClaimsView();
     });
     document.getElementById('claimSearchInput')?.addEventListener('input', renderClaimsView);
+    document.getElementById('chkClaimAutoDownload')?.addEventListener('change', (e) => {
+      setClaimAutoDownloadEnabled(e.target.checked);
+      showToast(
+        e.target.checked
+          ? '✓ Auto-muat turun bulanan diaktifkan untuk Admin.'
+          : 'Auto-muat turun bulanan dimatikan (sepanduk peringatan kekal aktif).',
+        'success'
+      );
+    });
+    document.getElementById('btnClaimReminderDownload')?.addEventListener('click', () => {
+      if (!pendingReminderMonthKey) return;
+      exportClaimWorkbookXlsx({
+        monthKey: pendingReminderMonthKey,
+        wilayahFilter: 'all',
+        interimText: (document.getElementById('claimViewInterimInput')?.value || document.getElementById('claimInterimInput')?.value || '').trim(),
+        triggerBtnId: 'btnClaimReminderDownload',
+      });
+    });
+    document.getElementById('btnClaimReminderMarkDone')?.addEventListener('click', () => {
+      if (!pendingReminderMonthKey) return;
+      const label = formatMonthKey(pendingReminderMonthKey);
+      markClaimMonthDownloaded(pendingReminderMonthKey);
+      showToast(`✓ Tuntutan ${label} ditandakan telah dihantar.`, 'success');
+    });
+    document.getElementById('btnClaimReminderDismiss')?.addEventListener('click', () => {
+      const b = document.getElementById('claimMonthlyReminderBanner');
+      if (b) b.hidden = true;
+    });
     document.getElementById('btnClaimAutofillDownload')?.addEventListener('click', () => {
       exportClaimWorkbookXlsx({
         monthKey: claimViewMonthFilterVal,
@@ -7648,6 +7807,12 @@
       mapViewMode = 'live';
       switchView('locations');
     }
+    const reqClaimDl = (params.get('claimDownload') || '').trim();
+    if (/^\d{4}-\d{2}$/.test(reqClaimDl)) {
+      urlRequestedClaimDownloadMonth = reqClaimDl;
+      claimViewMonthFilterVal = reqClaimDl;
+      switchView('claims');
+    }
     const presetNama = (params.get('nama') || '').trim();
     const presetZon = (params.get('zon') || '').trim();
     const presetKod = (params.get('kod') || '').trim();
@@ -7659,6 +7824,17 @@
   if (sheetConfig.url && sheetConfig.autoSync !== false) {
     sheetPull(true).then(() => {
       if (pendingSyncQueue.length > 0) flushPendingQueue(true);
+      if (urlRequestedClaimDownloadMonth) {
+        const m = urlRequestedClaimDownloadMonth;
+        urlRequestedClaimDownloadMonth = '';
+        claimViewMonthFilterVal = m;
+        renderClaimsView();
+        exportClaimWorkbookXlsx({ monthKey: m, wilayahFilter: 'all', triggerBtnId: 'btnClaimAutofillDownload' });
+      } else {
+        checkMonthlyClaimReminder(true);
+      }
     });
+  } else {
+    checkMonthlyClaimReminder(true);
   }
 })();

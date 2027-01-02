@@ -458,6 +458,91 @@ function pasangTriggerPembersihanHarian() {
   Logger.log('Trigger pembersihan harian automatik (12:05 pagi MYT) berjaya dipasang.');
 }
 
+/**
+ * Hantar emel peringatan bulanan (setiap 1hb jam 8:30 pagi MYT) kepada pemilik Sheet
+ * berisi ringkasan tuntutan bulan lepas & pautan 1-klik untuk auto-muat turun fail Excel.
+ * Data claim TIDAK dipadam — kekal disimpan dalam Google Sheets.
+ */
+function hantarPeringatanClaimBulanan() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const shClaims = ss.getSheetByName(SHEET_CLAIMS);
+  if (!shClaims || shClaims.getLastRow() < 2) return;
+
+  const nowMy = getMyTimeInfo();
+  const parts = nowMy.dateStr.split('-');
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const prevMonthKey = prevY + '-' + (prevM < 10 ? '0' + prevM : String(prevM));
+
+  const rows = readRows(shClaims, CLAIM_HEADERS).filter((r) => String(r.Tarikh || '').slice(0, 7) === prevMonthKey);
+  if (!rows.length) return;
+
+  const byTab = {};
+  let grandTotal = 0;
+  rows.forEach((r) => {
+    const tab = r.Tab_BQ || 'Lain-lain';
+    const price = parseFloat(r.Harga_Unit_RM) || 0;
+    if (!byTab[tab]) byTab[tab] = { qty: 0, total: 0 };
+    byTab[tab].qty++;
+    byTab[tab].total += price;
+    grandTotal += price;
+  });
+
+  const email = Session.getEffectiveUser().getEmail();
+  if (!email) return;
+
+  const lines = [
+    'Salam sejahtera,',
+    '',
+    'Peringatan bulanan LoggerTrack MY: Tuntutan Claim bagi bulan ' + prevMonthKey + ' sedia untuk dimuat turun dan dihantar kepada Unit Kontrak.',
+    '',
+    'Ringkasan Bulan ' + prevMonthKey + ':',
+    '- Jumlah Item Tuntutan: ' + rows.length + ' item',
+    '- Jumlah Keseluruhan: RM ' + grandTotal.toFixed(2),
+    '',
+    'Pecahan Mengikut Tab BQ:',
+  ];
+  Object.keys(byTab).forEach((tab) => {
+    lines.push('  • ' + tab + ': ' + byTab[tab].qty + ' unit (RM ' + byTab[tab].total.toFixed(2) + ')');
+  });
+  lines.push(
+    '',
+    'Klik pautan di bawah untuk terus memuat turun fail Excel Claim 12 tab secara automatik:',
+    'https://harizulsafuan-dev.github.io/Logger-Tracker-v45/?claimDownload=' + prevMonthKey,
+    '',
+    '(Nota: Semua rekod & gambar claim disimpan kekal di Google Sheets dan tidak pernah dipadam automatik.)'
+  );
+
+  MailApp.sendEmail({
+    to: email,
+    subject: '[LoggerTrack MY] Peringatan Muat Turun Borang Claim Excel — Bulan ' + prevMonthKey + ' (' + rows.length + ' item)',
+    body: lines.join('\n'),
+  });
+}
+
+/**
+ * Jalankan fungsi ini SEKALI di editor Apps Script untuk pasang peringatan emel bulanan
+ * setiap 1hb jam 8:30 pagi MYT.
+ */
+function pasangTriggerClaimBulanan() {
+  const existing = ScriptApp.getProjectTriggers();
+  existing.forEach((t) => {
+    if (t.getHandlerFunction() === 'hantarPeringatanClaimBulanan') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  ScriptApp.newTrigger('hantarPeringatanClaimBulanan')
+    .timeBased()
+    .onMonthDay(1)
+    .atHour(8)
+    .nearMinute(30)
+    .inTimezone(MY_TZ)
+    .create();
+  Logger.log('Trigger peringatan emel claim bulanan (setiap 1hb, 8:30 pagi MYT) berjaya dipasang.');
+}
+
 /* ===========================
  * PENUKAR DATA LOGGER & REKOD
  * =========================== */
